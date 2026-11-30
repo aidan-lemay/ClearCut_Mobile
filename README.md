@@ -216,6 +216,18 @@ Android only installs an update signed with the same key as the installed app; o
 
 Release builds then use that key. Without `key.properties`, they're signed with your machine's debug key, which is fine for testing but differs from machine to machine. Both files are kept out of git. Keep a backup of the keystore and its password: if it's lost, existing installs can't be updated, and everyone has to uninstall and reinstall, losing their settings unless they export them first.
 
+### Dev builds next to the Play version
+
+A dev build has its own package name, `com.aidanlemay.clearcut_mobile.dev`, and shows as **Clearcut Dev**, so it installs alongside the Play version instead of replacing it:
+
+```sh
+flutter build apk --release -P dev=true
+```
+
+It has its own settings, favorites and transcript-correction install ID, separate from the Play version's. Its version name ends in `-dev`. It's written to the same `app-release.apk` as a normal build, so rename it or build it last.
+
+Push only works in a dev build once Firebase knows the dev package: in the Firebase console, add an Android app for `com.aidanlemay.clearcut_mobile.dev` to the same project, download `google-services.json` again (it then lists both apps), and replace `android/app/google-services.json`. Until then the build warns and leaves push out. The relay needs no change, though the dev build registers as a separate device, so its alert rules are set up separately.
+
 ### 7. Turn on push notifications (optional)
 
 Notifications come from the relay in [`relay/`](relay/README.md) and need a Firebase project. Builds work without one, but their notification settings say push isn't available. To include push, put the project's `google-services.json` at `android/app/google-services.json` and rebuild. [The relay's README](relay/README.md#1-set-up-firebase) covers making the Firebase project and running the relay. `google-services.json` is kept out of git.
