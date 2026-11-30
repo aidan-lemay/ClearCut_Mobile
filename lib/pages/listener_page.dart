@@ -336,13 +336,15 @@ class _ListenerPageState extends State<ListenerPage>
               leading: Icon(Icons.link),
               title: Text('Copy Audio Link'),
               enabled: audioFile != null,
-              onTap: () => Navigator.of(context).pop(() => _copyAudioLink(call)),
+              onTap: () =>
+                  Navigator.of(context).pop(() => _copyAudioLink(call)),
             ),
             ListTile(
               leading: Icon(Icons.download),
               title: Text('Download Audio'),
               enabled: audioFile != null,
-              onTap: () => Navigator.of(context).pop(() => _downloadAudio(call)),
+              onTap: () =>
+                  Navigator.of(context).pop(() => _downloadAudio(call)),
             ),
             ListTile(
               leading: Icon(Icons.edit_note),
@@ -456,36 +458,44 @@ class _ListenerPageState extends State<ListenerPage>
               borderRadius: BorderRadius.circular(12),
             )
           : null,
-      child: ListTile(
-        onLongPress: () => _showCallActions(call),
-        title: Text(
-          talkgroupName,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            transcriptText.isNotEmpty
-                ? Text(transcriptText, style: TextStyle(fontSize: 14))
-                : TextButton(
-                    onPressed: callId != null && !isTranscribing
-                        ? () => requestTranscription(callId)
-                        : null, // Disable while transcribing
-                    child: Text(
-                        isTranscribing ? 'Transcribing...' : 'Transcribe Call'),
-                  ),
-            SizedBox(height: 10),
-            Text(
-              details,
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
-        ),
-        trailing: IconButton(
-          icon: Icon(playingCallId != null && playingCallId == callId
-              ? Icons.stop
-              : Icons.play_arrow),
-          onPressed: () => togglePlayback(call),
+      // TalkBack reads this as "double-tap and hold to show call actions".
+      child: Semantics(
+        onLongPressHint: 'show call actions',
+        child: ListTile(
+          onLongPress: () => _showCallActions(call),
+          title: Text(
+            talkgroupName,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              transcriptText.isNotEmpty
+                  ? Text(transcriptText, style: TextStyle(fontSize: 14))
+                  : TextButton(
+                      onPressed: callId != null && !isTranscribing
+                          ? () => requestTranscription(callId)
+                          : null, // Disable while transcribing
+                      child: Text(isTranscribing
+                          ? 'Transcribing...'
+                          : 'Transcribe Call'),
+                    ),
+              SizedBox(height: 10),
+              Text(
+                details,
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          trailing: IconButton(
+            tooltip: playingCallId != null && playingCallId == callId
+                ? 'Stop call'
+                : 'Play call',
+            icon: Icon(playingCallId != null && playingCallId == callId
+                ? Icons.stop
+                : Icons.play_arrow),
+            onPressed: () => togglePlayback(call),
+          ),
         ),
       ),
     );

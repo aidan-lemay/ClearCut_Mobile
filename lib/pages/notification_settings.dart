@@ -373,10 +373,13 @@ class _NotificationSettingsSectionState
           title: Text(rule.name),
           subtitle: Text(rule.summary),
           onTap: () => _openRule(rule),
-          trailing: Switch(
-            value: rule.enabled,
-            onChanged: (enabled) =>
-                controller.saveRule(rule.copyWith(enabled: enabled)),
+          trailing: Semantics(
+            label: 'Notify for ${rule.name}',
+            child: Switch(
+              value: rule.enabled,
+              onChanged: (enabled) =>
+                  controller.saveRule(rule.copyWith(enabled: enabled)),
+            ),
           ),
         ),
       Align(
