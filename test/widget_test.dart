@@ -1114,6 +1114,26 @@ void main() {
       await tester.pump(Duration(seconds: 1));
     }
 
+    testWidgets('talkgroup controls are labeled for screen readers',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        await pumpApp(tester, MySystemsPage());
+        expect(find.byTooltip('Open menu'), findsOneWidget);
+        await tester.tap(find.text('Test System'));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel('Select Dispatch'), findsOneWidget);
+        expect(find.byTooltip('Transcribed'), findsNWidgets(2));
+        expect(
+            tester.getSemantics(find.text('Show only transcribed talkgroups')),
+            isSemantics(hasToggledState: true));
+        await leave(tester);
+      }, () => api.client);
+      semantics.dispose();
+    });
+
     testWidgets('searching talkgroups keeps the field and does not re-fetch',
         (tester) async {
       final api = FakeApi();
@@ -2119,6 +2139,28 @@ void main() {
           expect(find.byKey(ValueKey('highlighted-call')), findsOneWidget);
           await leave(tester);
         }, () => api.client);
+      });
+
+      testWidgets('call cards are labeled for screen readers', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final api = FakeApi()
+          ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.byTooltip('Play call'), findsOneWidget);
+          expect(
+              tester.getSemantics(find.text('hello')),
+              isSemantics(
+                  hasLongPressAction: true,
+                  onLongPressHint: 'show call actions'));
+
+          await tester.tap(find.byTooltip('Play call'));
+          await tester.pump();
+          expect(find.byTooltip('Stop call'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+        semantics.dispose();
       });
 
       testWidgets('a failed load offers a working retry', (tester) async {

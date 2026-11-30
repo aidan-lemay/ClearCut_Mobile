@@ -92,6 +92,7 @@ class _MySystemsPageState extends State<MySystemsPage> {
         leading: Builder(
           builder: (context) => IconButton(
             icon: Icon(Icons.menu),
+            tooltip: 'Open menu',
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
