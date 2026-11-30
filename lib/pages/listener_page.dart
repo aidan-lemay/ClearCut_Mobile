@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import '../services/call_utils.dart';
 import '../services/sse_service.dart';
 
@@ -16,8 +17,14 @@ class ListenerPage extends StatefulWidget {
   final List<dynamic> selectedTalkgroups;
   final String currentSystem;
 
-  /// A call to mark, such as the one a notification was about.
+  /// A call to mark, such as the one a notification was about. If it's older
+  /// than the newest page of calls, older pages are loaded until it's found,
+  /// and the list scrolls to it.
   final String? highlightCallId;
+
+  /// When [highlightCallId] started, in epoch seconds, so the search for it
+  /// can stop once the list is older than that. Optional.
+  final int? highlightStartTime;
 
   /// Where downloaded call audio is saved.
   final AudioFiles audioFiles;
@@ -26,6 +33,7 @@ class ListenerPage extends StatefulWidget {
     required this.selectedTalkgroups,
     required this.currentSystem,
     this.highlightCallId,
+    this.highlightStartTime,
     this.audioFiles = const DeviceAudioFiles(),
   });
 
@@ -54,6 +62,20 @@ class _ListenerPageState extends State<ListenerPage>
   // How close to the end of the list, in pixels, to start loading older calls.
   static const _loadMoreThreshold = 800.0;
 
+  // How many older pages to load looking for the highlighted call, for a
+  // notification without a start time, or one for a call that's gone.
+  static const _revealPageLimit = 20;
+
+  // While true, older calls are loaded by the search for the highlighted
+  // call rather than by scrolling.
+  bool _revealing = false;
+
+  // Set when the user drags the list, which stops the search for the
+  // highlighted call: they've taken over.
+  bool _userScrolled = false;
+
+  final _highlightKey = GlobalKey();
+
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   late final SSEService _sseService;
@@ -79,7 +101,8 @@ class _ListenerPageState extends State<ListenerPage>
       onReconnected: fetchLatestCalls,
     );
 
-    fetchLatestCalls();
+    _revealing = widget.highlightCallId != null;
+    fetchLatestCalls().then((_) => _revealHighlightedCall());
     _sseService.start();
   }
 
@@ -152,8 +175,9 @@ class _ListenerPageState extends State<ListenerPage>
     }
   }
 
-  Future<void> fetchMoreCalls() async {
-    if (isLoadingMore || callData.isEmpty) return;
+  /// Returns false if no calls were fetched.
+  Future<bool> fetchMoreCalls() async {
+    if (isLoadingMore || callData.isEmpty) return false;
 
     setState(() {
       isLoadingMore = true;
@@ -163,12 +187,13 @@ class _ListenerPageState extends State<ListenerPage>
     try {
       final lastTimestamp = callData.last['startTime'];
       final older = await _getCalls('$_callsUrl&before_ts=$lastTimestamp');
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         final previousCount = callData.length;
         callData = mergeCalls(callData, older);
         hasMoreCalls = callData.length > previousCount;
       });
+      return true;
     } catch (error) {
       print('Error fetching more calls: $error');
       if (mounted) {
@@ -177,6 +202,7 @@ class _ListenerPageState extends State<ListenerPage>
         });
       }
       _showMessage("Couldn't load more calls.");
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -190,6 +216,7 @@ class _ListenerPageState extends State<ListenerPage>
   /// it's too short to scroll at all. After a failure, this waits for a tap.
   void _loadMoreIfNeeded() {
     if (!mounted ||
+        _revealing ||
         isLoading ||
         isLoadingMore ||
         loadFailed ||
@@ -207,6 +234,67 @@ class _ListenerPageState extends State<ListenerPage>
       _searchPagesLeft--;
     }
     fetchMoreCalls();
+  }
+
+  bool _isHighlighted(Map<String, dynamic> call) {
+    final highlight = widget.highlightCallId;
+    if (highlight == null) return false;
+    final replaced = call['replacesCallIds'];
+    return call['id'] == highlight ||
+        (replaced is List && replaced.contains(highlight));
+  }
+
+  /// Loads older calls until the highlighted one is in the list, then
+  /// scrolls to it. Gives up once the list is older than the call, or after
+  /// [_revealPageLimit] pages, and stops quietly if the user scrolls.
+  Future<void> _revealHighlightedCall() async {
+    if (!_revealing) return;
+    try {
+      final startTime = widget.highlightStartTime;
+      var pages = 0;
+      while (mounted && !_userScrolled && !callData.any(_isHighlighted)) {
+        if (callData.isEmpty) return; // Nothing loaded, or the load failed.
+        final oldest = callData.last['startTime'] as int?;
+        final isPastIt =
+            startTime != null && oldest != null && oldest < startTime;
+        if (isPastIt || !hasMoreCalls || pages >= _revealPageLimit) {
+          _showMessage("Couldn't find the call from that notification.");
+          return;
+        }
+        pages++;
+        if (!await fetchMoreCalls()) return;
+      }
+      if (mounted && !_userScrolled) await _scrollToHighlightedCall();
+    } finally {
+      if (mounted) setState(() => _revealing = false);
+    }
+  }
+
+  /// The list only builds the cards near the screen, so this steps down it a
+  /// screen at a time until the highlighted card is built, then brings it
+  /// into view.
+  Future<void> _scrollToHighlightedCall() async {
+    await WidgetsBinding.instance.endOfFrame;
+    for (var step = 0; step < 500 && mounted && !_userScrolled; step++) {
+      final card = _highlightKey.currentContext;
+      if (card != null) {
+        if (!card.mounted) return;
+        await Scrollable.ensureVisible(
+          card,
+          alignment: 0.2,
+          duration: Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+        return;
+      }
+      if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (position.pixels >= position.maxScrollExtent) return;
+      _scrollController.jumpTo(math.min(
+          position.pixels + position.viewportDimension,
+          position.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+    }
   }
 
   Future<void> _refreshCalls() async {
@@ -442,13 +530,9 @@ class _ListenerPageState extends State<ListenerPage>
       if (duration.isNotEmpty) duration,
     ].join(' | ');
 
-    final highlight = widget.highlightCallId;
-    final replaced = call['replacesCallIds'];
-    final isHighlighted = highlight != null &&
-        (callId == highlight ||
-            (replaced is List && replaced.contains(highlight)));
+    final isHighlighted = _isHighlighted(call);
 
-    return Card(
+    final card = Card(
       key: isHighlighted ? ValueKey('highlighted-call') : null,
       margin: EdgeInsets.symmetric(vertical: 8),
       shape: isHighlighted
@@ -499,6 +583,8 @@ class _ListenerPageState extends State<ListenerPage>
         ),
       ),
     );
+    // Found by the scroll to the call a notification was about.
+    return isHighlighted ? KeyedSubtree(key: _highlightKey, child: card) : card;
   }
 
   Widget _buildListFooter() {
@@ -510,6 +596,10 @@ class _ListenerPageState extends State<ListenerPage>
         dimension: 24,
         child: CircularProgressIndicator(strokeWidth: 2),
       );
+      if (_revealing) {
+        button = Text('Finding the call from your notification...',
+            textAlign: TextAlign.center);
+      }
     } else if (callData.isEmpty) {
       status = Text('No calls found.');
     } else if (!hasMoreCalls) {
@@ -582,7 +672,7 @@ class _ListenerPageState extends State<ListenerPage>
             (call['transcript'] as String).toLowerCase().contains(query))
         .toList();
 
-    return RefreshIndicator(
+    final list = RefreshIndicator(
       onRefresh: _refreshCalls,
       child: ListView.builder(
         controller: _scrollController,
@@ -594,6 +684,15 @@ class _ListenerPageState extends State<ListenerPage>
               : _buildCallCard(visibleCalls[index]);
         },
       ),
+    );
+    // A drag means the user has taken over from the search for the call a
+    // notification was about.
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (notification) {
+        if (notification.dragDetails != null) _userScrolled = true;
+        return false;
+      },
+      child: list,
     );
   }
 

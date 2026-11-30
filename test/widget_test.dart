@@ -785,6 +785,15 @@ void main() {
       }))!;
       expect((target.systemId, target.talkgroupId, target.callId),
           ('sys', 7, 'c1'));
+      expect(target.startTime, isNull);
+      expect(
+          AlertTarget.fromPayload(jsonEncode({
+            'systemId': 'sys',
+            'talkgroupId': '7',
+            'startTime': '1234',
+          }))!
+              .startTime,
+          1234);
       expect(AlertTarget.fromPayload('nope'), isNull);
       expect(AlertTarget.fromPayload(jsonEncode({'systemId': 'sys'})), isNull);
     });
@@ -2137,6 +2146,68 @@ void main() {
               find.byKey(ValueKey('highlighted-call')));
           expect(card.shape, isA<RoundedRectangleBorder>());
           expect(find.byKey(ValueKey('highlighted-call')), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      // Enough calls that most are off screen.
+      List<Map<String, dynamic>> manyCalls(String prefix, int newest) => [
+            for (var i = 0; i < 30; i++)
+              call('$prefix$i', newest - i * 10, transcript: {'text': '$prefix$i'})
+          ];
+
+      testWidgets('a notification for an older call loads back and scrolls to it',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = manyCalls('new', 10000)
+          ..olderPages = [manyCalls('old', 9000), manyCalls('older', 8000)];
+        await http.runWithClient(() async {
+          await pumpApp(
+              tester,
+              ListenerPage(
+                selectedTalkgroups: selected,
+                currentSystem: 'sys',
+                highlightCallId: 'old25',
+                highlightStartTime: 9000 - 250,
+              ));
+          await tester.pumpAndSettle();
+
+          // Being near the end of the list then loads the next page as
+          // usual, but the call stays in view.
+          final card = find.byKey(ValueKey('highlighted-call'));
+          expect(card, findsOneWidget);
+          final screen = tester.getRect(find.byType(ListView));
+          final rect = tester.getRect(card);
+          expect(rect.top, greaterThanOrEqualTo(screen.top));
+          expect(rect.bottom, lessThanOrEqualTo(screen.bottom));
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a notification call that is gone stops the search once past it',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = manyCalls('new', 10000)
+          ..olderPages = [manyCalls('old', 9000), manyCalls('older', 8000)];
+        await http.runWithClient(() async {
+          await pumpApp(
+              tester,
+              ListenerPage(
+                selectedTalkgroups: selected,
+                currentSystem: 'sys',
+                highlightCallId: 'missing',
+                highlightStartTime: 8950,
+              ));
+          await tester.pumpAndSettle();
+
+          expect(find.text("Couldn't find the call from that notification."),
+              findsOneWidget);
+          expect(
+              api.calls.where(
+                  (c) => c.url.queryParameters.containsKey('before_ts')),
+              hasLength(1));
+          // Still at the top, where the user left it.
+          expect(find.text('new0'), findsOneWidget);
           await leave(tester);
         }, () => api.client);
       });
