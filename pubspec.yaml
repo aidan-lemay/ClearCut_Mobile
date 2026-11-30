@@ -3,7 +3,7 @@ description: A native Android companion to https://clearcutradio.app/
 
 publish_to: 'none'
 
-version: 2.8.0+2
+version: 2.8.1+3
 
 environment:
   sdk: ^3.1.1
