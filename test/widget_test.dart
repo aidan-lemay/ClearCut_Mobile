@@ -725,6 +725,13 @@ void main() {
         'mailto:$feedbackEmail?subject=Clearcut%20Mobile%20Feedback%20Request');
   });
 
+  testWidgets('the Info page links to the privacy policy', (tester) async {
+    expect(privacyPolicyUri.toString(),
+        'https://github.com/aidan-lemay/ClearCut_Mobile/blob/main/PRIVACY.md');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
+    expect(find.widgetWithText(TextButton, 'Privacy Policy'), findsOneWidget);
+  });
+
   group('notifications', () {
     test('relay addresses default to HTTPS and keep a given port and path',
         () {

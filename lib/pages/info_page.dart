@@ -4,6 +4,10 @@ import 'package:flutter/services.dart';
 
 const feedbackEmail = 'clearcutfeedback@aidanlemay.com';
 
+/// The same policy as on the Play listing.
+final privacyPolicyUri = Uri.parse(
+    'https://github.com/aidan-lemay/ClearCut_Mobile/blob/main/PRIVACY.md');
+
 final Uri feedbackEmailUri = Uri(
   scheme: 'mailto',
   path: feedbackEmail,
@@ -94,6 +98,18 @@ class InfoPage extends StatelessWidget {
                       "Couldn't open email app, copied address to clipboard instead!",
                 ),
                 child: Text('Have Feedback? Email Me!'),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(10.0),
+              child: TextButton(
+                onPressed: () => _open(
+                  context,
+                  privacyPolicyUri,
+                  fallbackText: privacyPolicyUri.toString(),
+                  fallbackMessage: linkFallback,
+                ),
+                child: Text('Privacy Policy'),
               ),
             ),
           ],
