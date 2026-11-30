@@ -111,10 +111,12 @@ Tapping a notification opens that talkgroup with the call outlined. Nothing play
 
 ## Privacy and security
 
-- **No accounts or analytics.** The app talks to Clearcut directly for systems, calls and audio, and to the relay only if you set up notifications.
+- **No accounts or analytics.** The app talks to Clearcut directly for systems, calls and audio. It talks to a relay only if you set up notifications or submit a transcript correction.
+- **Transcript corrections** go to `relay.k5doc.tech`, with the call they're for, a random install ID the app makes, and your IP address, which the relay uses to limit spam. The install ID isn't linked to your notification access key or device ID.
 - **What the relay keeps:** your phone's push token, your alert rules, whether you're paused, and when you last got a notification. Nothing else about you or your phone. Its operator can see these, and which key your phone uses.
 - **What Google sees:** notifications travel through Firebase Cloud Messaging, so Google handles their content: the talkgroup name and transcript text.
 - **Your access key** is stored in the app's private storage and sent only to the relay you entered. It's also in settings backups you export, so keep those files private. Favorites and alert rule backups don't include it.
+- **The full privacy policy** is in [PRIVACY.md](PRIVACY.md), and in the app under **Info > Privacy Policy**.
 - **Files you import** are checked before use, and system IDs in them are limited to plain characters, since they end up in web addresses.
 
 ## Building and developing locally
