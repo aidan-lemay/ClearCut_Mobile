@@ -64,6 +64,7 @@ void openAlertTarget(AlertTarget target) {
       ],
       currentSystem: target.systemId,
       highlightCallId: target.callId,
+      highlightStartTime: target.startTime,
     ),
   ));
 }
