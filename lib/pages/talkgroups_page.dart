@@ -141,19 +141,22 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(child: Text('Show only transcribed talkgroups')),
-              Switch(
-                value: filterTranscribed,
-                onChanged: (value) {
-                  setState(() {
-                    filterTranscribed = value;
-                  });
-                },
-              ),
-            ],
+          // Read as one control, so the switch is announced with its label.
+          child: MergeSemantics(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(child: Text('Show only transcribed talkgroups')),
+                Switch(
+                  value: filterTranscribed,
+                  onChanged: (value) {
+                    setState(() {
+                      filterTranscribed = value;
+                    });
+                  },
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -166,6 +169,7 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
               return ListTile(
                 leading: Checkbox(
                   value: isSelected,
+                  semanticLabel: 'Select ${talkgroup['name']}',
                   onChanged: (bool? newValue) {
                     setState(() {
                       selectedTalkgroups[talkgroup['id']] = newValue ?? false;
@@ -175,7 +179,10 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
                 title: Text(talkgroup['name']),
                 subtitle: Text(talkgroup['description'] ?? 'No description'),
                 trailing: talkgroup['transcribe'] == true
-                    ? Icon(Icons.check_circle, color: Colors.green)
+                    ? Tooltip(
+                        message: 'Transcribed',
+                        child: Icon(Icons.check_circle, color: Colors.green),
+                      )
                     : null,
                 onTap: () => _openListener([talkgroup]),
               );

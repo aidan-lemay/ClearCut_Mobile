@@ -1,8 +1,8 @@
 # Clearcut Mobile Privacy Policy
 
-**Effective:** November 23, 2026
+**Effective:** November 29, 2026
 
-Clearcut Mobile is an Android app for listening to radio systems on [Clearcut](https://clearcutradio.app). It's made by Aidan LeMay ("we"). This policy explains what the app collects, why, and who it's shared with.
+Clearcut Mobile is an Android app for listening to radio systems on [Clearcut](https://clearcutradio.app). It's made by Aidan LeMay ("we"). This policy explains what the app collects, why, and who it's shared with. You can also find it in the app, under **Info > Privacy Policy**.
 
 The short version: there are no accounts, ads, analytics or tracking. Most of what you set up stays on your phone. Information leaves your phone only to load calls from Clearcut, and if you choose to submit a transcript correction or turn on notifications.
 
@@ -12,7 +12,7 @@ Your favorites, hidden systems, settings, alert rules and start page are stored 
 
 Audio you download is saved where you choose. Links you copy go to your phone's clipboard. Neither is sent to us.
 
-If you export a backup, the file goes wherever you save it. Backups never include your access key.
+If you export a backup, the file goes wherever you save it. A settings backup includes your access key, so keep it somewhere private; favorites and alert rule backups don't include it.
 
 ## Listening to calls
 
@@ -45,7 +45,7 @@ Notifications are off unless you turn them on. To use them, you need an access k
 
 The relay watches Clearcut for calls that match your rules and sends notifications through **Firebase Cloud Messaging**, a Google service. Google handles your push token under the [Google Privacy Policy](https://policies.google.com/privacy). Notifications include details of the matching call, such as the talkgroup and transcript.
 
-If you use our relay, we keep your registration until you select **Unsubscribe** or your access key is revoked. Our relay's logs include device IDs, access key names and part of push tokens, but never access keys. If you use a relay run by someone else, they receive this information, and their practices apply.
+If you use our relay, it also records when it last sent your phone a notification. We keep your registration until you select **Unsubscribe** or your access key is revoked. Our relay's logs include device IDs, access key names and part of push tokens, but never access keys. If you use a relay run by someone else, they receive this information, and their practices apply.
 
 The app asks for permission to show notifications only when you turn notifications on.
 

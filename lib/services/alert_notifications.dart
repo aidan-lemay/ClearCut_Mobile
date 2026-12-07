@@ -30,11 +30,16 @@ class AlertTarget {
   final String talkgroupName;
   final String? callId;
 
+  /// When the call started, in epoch seconds. Missing from notifications
+  /// posted by older versions of the app.
+  final int? startTime;
+
   AlertTarget({
     required this.systemId,
     required this.talkgroupId,
     required this.talkgroupName,
     this.callId,
+    this.startTime,
   });
 
   static AlertTarget? fromPayload(String? payload) {
@@ -48,6 +53,7 @@ class AlertTarget {
         talkgroupId: talkgroupId,
         talkgroupName: json['talkgroupName'] as String? ?? 'Talkgroup',
         callId: json['callId'] as String?,
+        startTime: int.tryParse('${json['startTime']}'),
       );
     } on FormatException {
       return null;
@@ -215,6 +221,7 @@ Future<void> showAlert(Map<String, String> data) async {
             'talkgroupId': data['talkgroupId'],
             'talkgroupName': data['talkgroupName'],
             'callId': data['callId'],
+            'startTime': data['startTime'],
           }),
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(

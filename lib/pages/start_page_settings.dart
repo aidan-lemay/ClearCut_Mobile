@@ -23,7 +23,10 @@ class StartPageSetting extends StatelessWidget {
           leading: Icon(icon),
           title: Text(title),
           subtitle: subtitle == null ? null : Text(subtitle),
-          trailing: kind == current ? Icon(Icons.check) : null,
+          selected: kind == current,
+          trailing: kind == current
+              ? Icon(Icons.check, semanticLabel: 'Current start page')
+              : null,
           onTap: () => Navigator.of(context).pop(kind),
         );
 

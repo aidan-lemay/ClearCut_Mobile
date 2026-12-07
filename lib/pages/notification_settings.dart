@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/favorites_sheet.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -373,10 +374,13 @@ class _NotificationSettingsSectionState
           title: Text(rule.name),
           subtitle: Text(rule.summary),
           onTap: () => _openRule(rule),
-          trailing: Switch(
-            value: rule.enabled,
-            onChanged: (enabled) =>
-                controller.saveRule(rule.copyWith(enabled: enabled)),
+          trailing: Semantics(
+            label: 'Notify for ${rule.name}',
+            child: Switch(
+              value: rule.enabled,
+              onChanged: (enabled) =>
+                  controller.saveRule(rule.copyWith(enabled: enabled)),
+            ),
           ),
         ),
       Align(
@@ -397,8 +401,7 @@ class _NotificationSettingsSectionState
             'Each rule has its own notification category, so it can have '
             'its own sound, vibration, or Do Not Disturb setting. Change them '
             'in Android Settings > Apps > Clearcut Mobile > Notifications.',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.hintColor),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
           ),
         ),
     ];
@@ -490,6 +493,38 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     });
   }
 
+  Future<void> _pickFavorite(List<Map<String, dynamic>> favorites,
+      Map<String, String> systemNames) async {
+    final favorite = await showFavoritesSheet(
+      context,
+      favorites: favorites,
+      systemNames: systemNames,
+    );
+    if (favorite == null || !mounted) return;
+    _chooseFavorite(favorite, systemNames);
+  }
+
+  /// Fills in a favorite's system and talkgroups, from any system.
+  void _chooseFavorite(
+      Map<String, dynamic> favorite, Map<String, String> systemNames) {
+    final systemId = favorite['systemId'];
+    final talkgroups = favorite['talkgroups'];
+    if (systemId is! String || talkgroups is! List) return;
+    setState(() {
+      if (_systemId != systemId) {
+        _systemId = systemId;
+        _systemName = systemNames[systemId] ?? systemId;
+        _selected.clear();
+        _loadTalkgroups();
+      }
+      for (final tg in talkgroups) {
+        if (tg is Map && tg['id'] is int) {
+          _selected[tg['id'] as int] = {'id': tg['id'], 'name': tg['name']};
+        }
+      }
+    });
+  }
+
   void _toggle(Map<String, dynamic> tg, bool selected) {
     setState(() {
       if (selected) {
@@ -555,9 +590,11 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     if (_systemId != null && !systems.any((s) => s['id'] == _systemId)) {
       systems.add({'id': _systemId, 'name': _systemName});
     }
-    final favorites = appState.favorites
-        .where((favorite) => favorite['systemId'] == _systemId)
-        .toList();
+    final favorites = appState.favorites;
+    final systemNames = <String, String>{
+      for (final system in systems)
+        system['id'] as String: system['name'] as String
+    };
     final theme = Theme.of(context);
 
     return PopScope(
@@ -565,12 +602,16 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _leave();
       },
-      child: _buildPage(context, systems, favorites, theme),
+      child: _buildPage(context, systems, favorites, systemNames, theme),
     );
   }
 
-  Widget _buildPage(BuildContext context, List<Map<String, dynamic>> systems,
-      List<Map<String, dynamic>> favorites, ThemeData theme) {
+  Widget _buildPage(
+      BuildContext context,
+      List<Map<String, dynamic>> systems,
+      List<Map<String, dynamic>> favorites,
+      Map<String, String> systemNames,
+      ThemeData theme) {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.rule == null ? 'New Rule' : 'Edit Rule'),
@@ -655,6 +696,14 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
                 onChanged: (id) => _chooseSystem(
                     systems.firstWhere((system) => system['id'] == id)),
               ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _pickFavorite(favorites, systemNames),
+                  icon: Icon(Icons.favorite, size: 18),
+                  label: Text('Choose from favorites'),
+                ),
+              ),
               if (_systemId != null) ...[
                 SizedBox(height: 16),
                 Row(
@@ -663,40 +712,6 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
                       child: Text('Talkgroups (${_selected.length} chosen)',
                           style: theme.textTheme.titleSmall),
                     ),
-                    if (favorites.isNotEmpty)
-                      PopupMenuButton<Map<String, dynamic>>(
-                        tooltip: 'Add from a favorite',
-                        onSelected: (favorite) => setState(() {
-                          for (final tg in favorite['talkgroups']) {
-                            _selected[tg['id']] = {
-                              'id': tg['id'],
-                              'name': tg['name']
-                            };
-                          }
-                        }),
-                        itemBuilder: (context) => [
-                          for (final favorite in favorites)
-                            PopupMenuItem(
-                              value: favorite,
-                              child: Text(
-                                  favorite['talkgroups']
-                                      .map((tg) => tg['name'])
-                                      .join(', '),
-                                  overflow: TextOverflow.ellipsis),
-                            ),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.favorite, size: 18),
-                              SizedBox(width: 4),
-                              Text('From favorite'),
-                            ],
-                          ),
-                        ),
-                      ),
                     if (_selected.isNotEmpty)
                       TextButton(
                         onPressed: () => setState(_selected.clear),
