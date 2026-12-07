@@ -1,0 +1,26 @@
+services:
+  companion:
+    build: .
+    image: clearcut-companion
+    container_name: clearcut-companion
+    restart: unless-stopped
+    ports:
+      # Bound to localhost for nginx on the host. For nginx in another
+      # container, remove this and use `expose: ["8081"]` with a shared
+      # network. To publish it directly, use "8081:8081".
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - companion-data:/data
+    environment:
+      PORT: "8081"
+      # Set to 1 when nginx (or another proxy) is in front, so login limits
+      # and cookie security see the real client. The port above is localhost
+      # only, so this can't be reached directly.
+      TRUST_PROXY: "1"
+      # Uncomment when nginx serves HTTPS:
+      # COOKIE_SECURE: "1"
+      # Set to 0 to turn account creation off:
+      # ALLOW_REGISTRATION: "0"
+
+volumes:
+  companion-data:

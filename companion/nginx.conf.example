@@ -1,0 +1,30 @@
+# Put this in /etc/nginx/sites-available/ and link it into sites-enabled.
+# Add a listen 443 ssl block with your certificate if nginx terminates TLS.
+
+server {
+    listen 80;
+    server_name clearcut.example.com;
+
+    # Favorites uploads are small; this also caps everything else.
+    client_max_body_size 1m;
+
+    location / {
+        # nginx on the Docker host, as in docker-compose.yml.
+        proxy_pass http://127.0.0.1:8081;
+
+        # nginx in another container on the same Compose network:
+        # proxy_pass http://clearcut-companion:8081;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # The live call stream is Server-Sent Events. Without these, nginx
+        # buffers it and calls appear late.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+}

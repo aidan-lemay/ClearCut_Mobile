@@ -1,0 +1,13 @@
+{
+  "name": "clearcut-companion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web companion for Clearcut Mobile",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
