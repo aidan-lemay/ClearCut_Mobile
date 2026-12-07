@@ -1,8 +1,551 @@
-import 'package:flutter/material.dart';
+import 'dart:convert';
 
-class AdvancedSearch extends StatelessWidget {
+import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/services/call_utils.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
+
+/// The epoch-second range `[start, end)` to request for the picked dates.
+///
+/// [end] is exclusive because the API's `before_ts` is, so a picked end date
+/// covers that whole day. Without either date the range is the last day;
+/// without a start it is the day before the end.
+({int start, int end}) searchRange(
+    DateTime? start, DateTime? end, DateTime now) {
+  if (start == null && end == null) {
+    final endSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    return (start: endSeconds - 24 * 60 * 60, end: endSeconds);
+  }
+
+  final endDay = end == null ? now : DateTime(end.year, end.month, end.day);
+  final startDay = start == null
+      ? DateTime(endDay.year, endDay.month, endDay.day - 1)
+      : DateTime(start.year, start.month, start.day);
+  if (startDay.isAfter(endDay)) {
+    throw ArgumentError('The start date is after the end date.');
+  }
+
+  final startSeconds = startDay.millisecondsSinceEpoch ~/ 1000;
+  final endSeconds = end == null
+      ? now.millisecondsSinceEpoch ~/ 1000
+      : DateTime(endDay.year, endDay.month, endDay.day + 1)
+              .millisecondsSinceEpoch ~/
+          1000;
+  if (startSeconds >= endSeconds) {
+    throw ArgumentError('The date range is empty.');
+  }
+  return (start: startSeconds, end: endSeconds);
+}
+
+class AdvancedSearch extends StatefulWidget {
+  @override
+  State<AdvancedSearch> createState() => _AdvancedSearchState();
+}
+
+class _AdvancedSearchState extends State<AdvancedSearch> {
+  // The API returns at most a few hundred calls per request, so a search
+  // fetches a bounded number of pages at a time, like the call list does.
+  static const _pageLimit = 12;
+
+  String? _systemId;
+  final _selected = <int, Map<String, dynamic>>{};
+  final _searchController = TextEditingController();
+  final _keyword = TextEditingController();
+  DateTime? _start;
+  DateTime? _end;
+
+  bool _loading = false;
+  bool _loadingMore = false;
+  bool _reachedRangeStart = false;
+  int? _rangeStart;
+  int? _nextBefore;
+  String _activeTalkgroups = '';
+  String _activeKeyword = '';
+  String? _progress;
+  String? _error;
+  final _results = <Map<String, dynamic>>[];
+
+  /// Changes on every new search, so a late response from an old one is ignored.
+  int _request = 0;
+
+  List<Map<String, dynamic>> _talkgroups = [];
+  bool _tgLoading = false;
+
+  bool get _busy => _loading || _loadingMore;
+
+  List<Map<String, dynamic>> get _visibleResults {
+    if (_activeKeyword.isEmpty) return _results;
+    return [
+      for (final call in _results)
+        if ((call['transcript'] as String).contains(_activeKeyword)) call
+    ];
+  }
+
+  Future<void> _loadTalkgroups() async {
+    final id = _systemId;
+    if (id == null) return;
+    setState(() => _tgLoading = true);
+    try {
+      final tgs = await context.read<MyAppState>().fetchTalkgroups(id);
+      if (!mounted || _systemId != id) return;
+      setState(() {
+        _talkgroups = tgs.cast<Map<String, dynamic>>();
+        _tgLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || _systemId != id) return;
+      setState(() => _tgLoading = false);
+    }
+  }
+
+  /// Clears results for the old query, and makes any pending request ignore
+  /// its response.
+  void _resetSearch() {
+    _request++;
+    _loading = false;
+    _loadingMore = false;
+    _reachedRangeStart = false;
+    _rangeStart = null;
+    _nextBefore = null;
+    _activeKeyword = '';
+    _progress = null;
+    _error = null;
+    _results.clear();
+  }
+
+  void _chooseSystem(Map<String, dynamic> system) {
+    final id = system['id'] as String?;
+    if (id == null || id == _systemId) return;
+    setState(() {
+      _systemId = id;
+      _selected.clear();
+      _talkgroups = [];
+      _tgLoading = false;
+      _resetSearch();
+    });
+    _loadTalkgroups();
+  }
+
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: (isStart ? _start : _end) ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      final day = DateTime(picked.year, picked.month, picked.day);
+      if (isStart) {
+        _start = day;
+      } else {
+        _end = day;
+      }
+      _resetSearch();
+    });
+  }
+
+  Future<void> _search() async {
+    if (_systemId == null || _selected.isEmpty) {
+      setState(() => _error = 'Choose a system and at least one talkgroup.');
+      return;
+    }
+    final ({int start, int end}) range;
+    try {
+      range = searchRange(_start, _end, DateTime.now());
+    } on ArgumentError {
+      setState(() => _error = 'The start date must be before the end date.');
+      return;
+    }
+
+    final request = ++_request;
+    setState(() {
+      _loading = true;
+      _loadingMore = false;
+      _error = null;
+      _progress = null;
+      _reachedRangeStart = false;
+      _rangeStart = range.start;
+      _nextBefore = range.end;
+      _activeTalkgroups = _selected.keys.join(',');
+      _activeKeyword = _keyword.text.trim().toLowerCase();
+      _results.clear();
+    });
+    await _loadPages(request);
+    if (!mounted || request != _request) return;
+    setState(() => _loading = false);
+  }
+
+  Future<void> _loadMore() async {
+    if (_busy || _reachedRangeStart) return;
+    final request = ++_request;
+    setState(() {
+      _loadingMore = true;
+      _error = null;
+    });
+    await _loadPages(request);
+    if (!mounted || request != _request) return;
+    setState(() => _loadingMore = false);
+  }
+
+  /// Fetches up to [_pageLimit] pages, from the newest end of the range back.
+  Future<void> _loadPages(int request) async {
+    final systemId = _systemId;
+    final rangeStart = _rangeStart;
+    final firstBefore = _nextBefore;
+    if (systemId == null || rangeStart == null || firstBefore == null) return;
+    var cursor = firstBefore;
+
+    try {
+      var pages = 0;
+      while (mounted &&
+          request == _request &&
+          pages < _pageLimit &&
+          cursor > rangeStart &&
+          !_reachedRangeStart) {
+        pages++;
+        final calls = await _fetchPage(systemId, cursor, rangeStart);
+        if (!mounted || request != _request) return;
+        if (calls.isEmpty) {
+          setState(() => _reachedRangeStart = true);
+          break;
+        }
+
+        final oldest = calls
+            .map((call) => call['startTime'] as int?)
+            .whereType<int>()
+            .fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+        setState(() {
+          _results.addAll(calls);
+          _nextBefore = oldest ?? cursor;
+          if (oldest == null || oldest <= rangeStart) {
+            _reachedRangeStart = true;
+          }
+          if (oldest != null) {
+            _progress = 'Searched back to ${formatTimestamp(oldest)}';
+          }
+        });
+        if (_reachedRangeStart) break;
+        if (oldest == null || oldest >= cursor) {
+          // No start times, or the page didn't move back: stop rather than
+          // asking for the same calls forever.
+          setState(() => _reachedRangeStart = true);
+          break;
+        }
+        cursor = oldest;
+      }
+    } catch (error) {
+      print('Error searching calls: $error');
+      if (mounted && request == _request) {
+        setState(() => _error = "Couldn't search calls.");
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchPage(
+      String systemId, int before, int after) async {
+    final uri = Uri.parse('https://clearcutradio.app/api/v1/calls').replace(
+      queryParameters: {
+        'system': systemId,
+        'talkgroup': _activeTalkgroups,
+        'before_ts': '$before',
+        'after_ts': '$after',
+      },
+    );
+    final response = await http.get(uri).timeout(apiTimeout);
+    if (response.statusCode != 200) {
+      throw http.ClientException('Calls returned ${response.statusCode}');
+    }
+    final list =
+        (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
+    return [for (final call in list) normalizeCall(call)];
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _keyword.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Center(child: Text("Advanced Search Coming Soon?"));
+    final appState = context.watch<MyAppState>();
+    final systems = [...appState.allSystems];
+    if (_systemId != null && !systems.any((s) => s['id'] == _systemId)) {
+      systems.add({'id': _systemId, 'name': _systemId});
+    }
+    final favorites =
+        appState.favorites.where((f) => f['systemId'] == _systemId).toList();
+    final theme = Theme.of(context);
+    final query = _searchController.text.trim().toLowerCase();
+    final filteredTgs = _talkgroups.where((tg) {
+      if (query.isEmpty) return true;
+      return (tg['name'] as String? ?? '').toLowerCase().contains(query) ||
+          (tg['description'] as String? ?? '').toLowerCase().contains(query);
+    }).toList();
+    final results = _visibleResults;
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: _systemId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'System',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final system in systems)
+                      DropdownMenuItem(
+                        value: system['id'] as String,
+                        child: Text(system['name'] as String,
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (id) {
+                          if (id == null) return;
+                          _chooseSystem(
+                              systems.firstWhere((s) => s['id'] == id));
+                        },
+                ),
+                if (_systemId != null) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('Talkgroups (${_selected.length} chosen)',
+                            style: theme.textTheme.titleSmall),
+                      ),
+                      if (favorites.isNotEmpty)
+                        PopupMenuButton<Map<String, dynamic>>(
+                          tooltip: 'Add from a favorite',
+                          enabled: !_busy,
+                          onSelected: (favorite) => setState(() {
+                            _resetSearch();
+                            for (final tg in favorite['talkgroups']) {
+                              _selected[tg['id']] = {
+                                'id': tg['id'],
+                                'name': tg['name']
+                              };
+                            }
+                          }),
+                          itemBuilder: (context) => [
+                            for (final favorite in favorites)
+                              PopupMenuItem(
+                                value: favorite,
+                                child: Text(
+                                    favorite['talkgroups']
+                                        .map((tg) => tg['name'])
+                                        .join(', '),
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.favorite, size: 18),
+                                SizedBox(width: 4),
+                                Text('From favorite'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (_selected.isNotEmpty)
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() {
+                                    _selected.clear();
+                                    _resetSearch();
+                                  }),
+                          child: Text('Clear'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Search talkgroups',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_tgLoading)
+                    const Center(child: CircularProgressIndicator())
+                  else
+                    SizedBox(
+                      height: 120,
+                      child: ListView(
+                        children: [
+                          for (final tg in filteredTgs)
+                            CheckboxListTile(
+                              value: _selected.containsKey(tg['id']),
+                              title: Text(tg['name'] as String),
+                              onChanged: _busy
+                                  ? null
+                                  : (v) {
+                                      setState(() {
+                                        _resetSearch();
+                                        if (v == true) {
+                                          _selected[tg['id']] = {
+                                            'id': tg['id'],
+                                            'name': tg['name']
+                                          };
+                                        } else {
+                                          _selected.remove(tg['id']);
+                                        }
+                                      });
+                                    },
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: () => _pickDate(true),
+                        child: Text(_start == null
+                            ? 'Start date'
+                            : _start!.toLocal().toString().split(' ').first),
+                      ),
+                    ),
+                    Expanded(
+                      child: TextButton(
+                        onPressed: () => _pickDate(false),
+                        child: Text(_end == null
+                            ? 'End date'
+                            : _end!.toLocal().toString().split(' ').first),
+                      ),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: _keyword,
+                  onChanged: (_) {
+                    if (_results.isNotEmpty || _error != null) {
+                      setState(_resetSearch);
+                    }
+                  },
+                  decoration: const InputDecoration(hintText: 'Keyword'),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  onPressed: _busy ? null : _search,
+                  child: Text(_busy ? 'Searching...' : 'Search'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          sliver: SliverToBoxAdapter(child: _buildStatus(theme)),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverList.builder(
+            itemCount: results.length,
+            itemBuilder: (context, index) => _buildResult(results[index]),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+          sliver: SliverToBoxAdapter(child: _buildFooter()),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatus(ThemeData theme) {
+    final results = _visibleResults;
+    final children = <Widget>[
+      if (_busy)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: LinearProgressIndicator(),
+        ),
+      if (_progress != null)
+        Text(_progress!,
+            style: const TextStyle(fontSize: 12, color: Colors.grey)),
+      if (!_busy && _error == null && _results.isEmpty && _reachedRangeStart)
+        const Text('No calls found in that range.'),
+      if (!_busy && _results.isNotEmpty)
+        Text('${results.length} ${results.length == 1 ? 'call' : 'calls'}'
+            '${_activeKeyword.isEmpty ? '' : ' matching "$_activeKeyword"'}'),
+      if (!_busy && _results.isNotEmpty && results.isEmpty)
+        Text('No calls match "$_activeKeyword".'),
+      if (!_busy && _results.isNotEmpty && _reachedRangeStart)
+        const Text('End of the selected range.',
+            style: TextStyle(fontSize: 12, color: Colors.grey)),
+      if (_error != null)
+        Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+      if (!_busy && _error != null && _results.isEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(onPressed: _search, child: const Text('Try Again')),
+        ),
+    ];
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final child in children)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: child,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    if (_busy || _results.isEmpty || _reachedRangeStart) {
+      return const SizedBox.shrink();
+    }
+    return Center(
+      child: ElevatedButton(
+        onPressed: _loadMore,
+        child: const Text('Search Older Calls'),
+      ),
+    );
+  }
+
+  Widget _buildResult(Map<String, dynamic> call) {
+    final startTime = call['startTime'] as int?;
+    final talkgroupId = call['talkgroup'] as int?;
+    final talkgroup = talkgroupId == null
+        ? 'Unknown talkgroup'
+        : (_selected[talkgroupId]?['name'] ?? 'Talkgroup $talkgroupId');
+    final details = [
+      if (startTime != null) formatTimestamp(startTime),
+      talkgroup,
+    ].join(' · ');
+    final transcript = call['transcript'] as String;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(transcript.isEmpty ? 'No transcript' : transcript),
+      subtitle: Text(details, style: const TextStyle(fontSize: 12)),
+    );
   }
 }
