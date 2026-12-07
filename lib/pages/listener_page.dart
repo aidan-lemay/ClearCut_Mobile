@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import '../services/call_utils.dart';
 import '../services/sse_service.dart';
@@ -49,6 +50,15 @@ class _ListenerPageState extends State<ListenerPage>
   bool loadMoreFailed = false;
   bool showFavorites = false;
   String transcriptQuery = '';
+
+  /// Whether calls arriving on the live stream play as they come in.
+  bool autoPlay = false;
+
+  // Set once the user changes the switch, so a slow preference read can't
+  // overwrite their choice.
+  bool _autoPlayTouched = false;
+
+  static const _autoPlayKey = 'autoPlayNewCalls';
 
   // The API has no search, so searching means paging back through history and
   // filtering here. This caps how many pages a search fetches by itself.
@@ -97,7 +107,31 @@ class _ListenerPageState extends State<ListenerPage>
 
     _revealing = widget.highlightCallId != null;
     fetchLatestCalls().then((_) => _revealHighlightedCall());
+    _loadAutoPlay();
     _sseService.start();
+  }
+
+  Future<void> _loadAutoPlay() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getBool(_autoPlayKey) ?? false;
+      if (mounted && !_autoPlayTouched && stored != autoPlay) {
+        setState(() => autoPlay = stored);
+      }
+    } catch (error) {
+      print('Error loading auto-play setting: $error');
+    }
+  }
+
+  Future<void> _setAutoPlay(bool value) async {
+    _autoPlayTouched = true;
+    setState(() => autoPlay = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoPlayKey, value);
+    } catch (error) {
+      print('Error saving auto-play setting: $error');
+    }
   }
 
   @override
@@ -302,9 +336,18 @@ class _ListenerPageState extends State<ListenerPage>
     final transcript = event['transcript'];
 
     if (upload is Map<String, dynamic>) {
+      final call = normalizeCall(upload);
       setState(() {
-        callData = mergeCalls(callData, [upload]);
+        callData = mergeCalls(callData, [call]);
       });
+      // Play the newest call unless it's already playing. This only runs for
+      // live arrivals, not the calls fetched when the page opens.
+      if (autoPlay &&
+          !showFavorites &&
+          call['audioFile'] is String &&
+          playingCallId != call['id']) {
+        togglePlayback(call);
+      }
     } else if (transcript is Map<String, dynamic>) {
       final index =
           callData.indexWhere((call) => call['id'] == transcript['callId']);
@@ -496,7 +539,19 @@ class _ListenerPageState extends State<ListenerPage>
                     "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                   ),
-                  SizedBox(height: 16),
+                  MergeSemantics(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(child: Text('Auto-play new calls')),
+                        Switch(
+                          value: autoPlay,
+                          onChanged: _setAutoPlay,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: 8),
                   TextField(
                     decoration: InputDecoration(
                       labelText: 'Search Calls',

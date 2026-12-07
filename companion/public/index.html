@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Clearcut Web</title>
+    <link rel="icon" href="favicon.png" type="image/png" sizes="64x64">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#view">Skip to content</a>
+    <header class="site">
+      <a class="site-name" href="#/systems">Clearcut Web</a>
+      <div class="site-actions">
+        <button id="account-button" type="button">Sign in</button>
+        <button id="menu-button" class="menu-button" type="button" aria-expanded="false">Menu</button>
+      </div>
+      <nav id="nav" aria-label="Main">
+        <a href="#/systems" data-nav="systems">Systems</a>
+        <a href="#/favorites" data-nav="favorites">Favorites</a>
+        <a href="#/search" data-nav="search">Search</a>
+        <a href="#/settings" data-nav="settings">Settings</a>
+        <a href="#/info" data-nav="info">Info</a>
+      </nav>
+    </header>
+
+    <main id="app">
+      <div id="view" tabindex="-1"></div>
+    </main>
+
+    <div id="toasts" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <input id="file-input" type="file" accept=".json,application/json" hidden>
+
+    <noscript>
+      <p class="pad">Clearcut Web Companion needs JavaScript.</p>
+    </noscript>
+  </body>
+</html>
