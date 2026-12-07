@@ -10,11 +10,11 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
-/// The epoch-second range `[start, end)` to request for the picked dates.
+/// The epoch-second range `[start, end)` to request for the picked times.
 ///
-/// [end] is exclusive because the API's `before_ts` is, so a picked end date
-/// covers that whole day. Without either date the range is the last day;
-/// without a start it is the day before the end.
+/// A picked end covers its whole minute: the API's `before_ts` is exclusive,
+/// so the end is advanced by a minute. Without either time the range is the
+/// last day; without a start it is the day before the end.
 ({int start, int end}) searchRange(
     DateTime? start, DateTime? end, DateTime now) {
   if (start == null && end == null) {
@@ -22,22 +22,18 @@ import 'package:provider/provider.dart';
     return (start: endSeconds - 24 * 60 * 60, end: endSeconds);
   }
 
-  final endDay = end == null ? now : DateTime(end.year, end.month, end.day);
-  final startDay = start == null
-      ? DateTime(endDay.year, endDay.month, endDay.day - 1)
-      : DateTime(start.year, start.month, start.day);
-  if (startDay.isAfter(endDay)) {
-    throw ArgumentError('The start date is after the end date.');
+  final endAt = end ?? now;
+  final startAt = start ?? endAt.subtract(const Duration(days: 1));
+  if (startAt.isAfter(endAt)) {
+    throw ArgumentError('The start time is after the end time.');
   }
 
-  final startSeconds = startDay.millisecondsSinceEpoch ~/ 1000;
+  final startSeconds = startAt.millisecondsSinceEpoch ~/ 1000;
   final endSeconds = end == null
-      ? now.millisecondsSinceEpoch ~/ 1000
-      : DateTime(endDay.year, endDay.month, endDay.day + 1)
-              .millisecondsSinceEpoch ~/
-          1000;
+      ? endAt.millisecondsSinceEpoch ~/ 1000
+      : endAt.millisecondsSinceEpoch ~/ 1000 + 60;
   if (startSeconds >= endSeconds) {
-    throw ArgumentError('The date range is empty.');
+    throw ArgumentError('The time range is empty.');
   }
   return (start: startSeconds, end: endSeconds);
 }
@@ -184,19 +180,34 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   }
 
   Future<void> _pickDate(bool isStart) async {
-    final picked = await showDatePicker(
+    final current = isStart ? _start : _end;
+    final date = await showDatePicker(
       context: context,
-      initialDate: (isStart ? _start : _end) ?? DateTime.now(),
+      initialDate: current ?? DateTime.now(),
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
     );
-    if (picked == null || !mounted) return;
+    if (date == null || !mounted) return;
+
+    final initialTime = current != null
+        ? TimeOfDay.fromDateTime(current)
+        : isStart
+            ? const TimeOfDay(hour: 0, minute: 0)
+            : const TimeOfDay(hour: 23, minute: 59);
+    final time = await showTimePicker(
+      context: context,
+      initialTime: initialTime,
+    );
+    if (!mounted) return;
+
+    final hour = time?.hour ?? initialTime.hour;
+    final minute = time?.minute ?? initialTime.minute;
     setState(() {
-      final day = DateTime(picked.year, picked.month, picked.day);
+      final picked = DateTime(date.year, date.month, date.day, hour, minute);
       if (isStart) {
-        _start = day;
+        _start = picked;
       } else {
-        _end = day;
+        _end = picked;
       }
       _resetSearch();
     });
@@ -211,7 +222,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
     try {
       range = searchRange(_start, _end, DateTime.now());
     } on ArgumentError {
-      setState(() => _error = 'The start date must be before the end date.');
+      setState(() => _error = 'The start time must be before the end time.');
       return;
     }
 
@@ -457,17 +468,15 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
                       Expanded(
                         child: TextButton(
                           onPressed: () => _pickDate(true),
-                          child: Text(_start == null
-                              ? 'Start date'
-                              : _start!.toLocal().toString().split(' ').first),
+                          child: Text(
+                              _start == null ? 'Start' : _formatBound(_start!)),
                         ),
                       ),
                       Expanded(
                         child: TextButton(
                           onPressed: () => _pickDate(false),
-                          child: Text(_end == null
-                              ? 'End date'
-                              : _end!.toLocal().toString().split(' ').first),
+                          child:
+                              Text(_end == null ? 'End' : _formatBound(_end!)),
                         ),
                       ),
                     ],
@@ -508,6 +517,13 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
         ),
       ],
     );
+  }
+
+  String _formatBound(DateTime time) {
+    final local = time.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
   }
 
   Widget _buildParametersHeader(List<Map<String, dynamic>> systems) {

@@ -2475,21 +2475,25 @@ void main() {
       await tester.pump(Duration(seconds: 1));
     }
 
-    test('picked dates cover the end day, and a reversed range is rejected',
+    test('picked times keep their minutes, and a reversed range is rejected',
         () {
-      final day = DateTime(2026, 11, 1);
-      final range = searchRange(day, day, DateTime(2026, 11, 5));
-      expect(range.start, day.millisecondsSinceEpoch ~/ 1000);
-      expect(range.end, DateTime(2026, 11, 2).millisecondsSinceEpoch ~/ 1000);
+      final start = DateTime(2026, 11, 1, 14, 30);
+      final end = DateTime(2026, 11, 1, 16, 0);
+      final range = searchRange(start, end, DateTime(2026, 11, 5));
+      expect(range.start, start.millisecondsSinceEpoch ~/ 1000);
+      expect(range.end, end.millisecondsSinceEpoch ~/ 1000 + 60);
 
-      final endOnly = searchRange(null, day, DateTime(2026, 11, 5));
+      final endOnly = searchRange(null, end, DateTime(2026, 11, 5));
       expect(endOnly.start,
-          DateTime(2026, 10, 31).millisecondsSinceEpoch ~/ 1000);
-      expect(endOnly.end, DateTime(2026, 11, 2).millisecondsSinceEpoch ~/ 1000);
+          end.subtract(Duration(days: 1)).millisecondsSinceEpoch ~/ 1000);
+      expect(endOnly.end, end.millisecondsSinceEpoch ~/ 1000 + 60);
 
-      expect(
-          () => searchRange(DateTime(2026, 11, 2), day, DateTime(2026, 11, 5)),
-          throwsArgumentError);
+      final now = DateTime(2026, 11, 5, 12, 0);
+      final recent = searchRange(null, null, now);
+      expect(recent.end, now.millisecondsSinceEpoch ~/ 1000);
+      expect(recent.start, recent.end - 24 * 60 * 60);
+
+      expect(() => searchRange(end, start, now), throwsArgumentError);
     });
 
     testWidgets('shows transcript text and pages through the range',
