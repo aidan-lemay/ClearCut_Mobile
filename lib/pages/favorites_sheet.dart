@@ -22,6 +22,12 @@ Future<Map<String, dynamic>?> showFavoritesSheet(
             child: Text('Favorites',
                 style: Theme.of(context).textTheme.titleMedium),
           ),
+          if (favorites.isEmpty)
+            const ListTile(
+              leading: Icon(Icons.favorite_border),
+              title: Text('No favorites yet.'),
+              subtitle: Text('Add one from a call stream.'),
+            ),
           for (final favorite in favorites)
             ListTile(
               leading: Icon(Icons.favorite),

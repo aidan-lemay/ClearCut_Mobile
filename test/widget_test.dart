@@ -1801,6 +1801,24 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('without favorites the picker says how to add one',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await tester.pumpWidget(ChangeNotifierProvider(
+            create: (_) => MyAppState(push: FakePush()),
+            child: MaterialApp(home: RuleEditorPage()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Choose from favorites'));
+          await tester.pumpAndSettle();
+          expect(find.text('No favorites yet.'), findsOneWidget);
+          expect(find.text('Add one from a call stream.'), findsOneWidget);
+        }, () => api.client);
+      });
+
       testWidgets('pausing, resuming, and a relay that can\'t push',
           (tester) async {
         useTallScreen(tester);

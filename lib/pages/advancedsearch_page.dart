@@ -378,17 +378,17 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
                                 systems.firstWhere((s) => s['id'] == id));
                           },
                   ),
-                  if (appState.favorites.isNotEmpty)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _pickFavorite(appState.favorites),
-                        icon: Icon(Icons.favorite, size: 18),
-                        label: Text('Choose from favorites'),
-                      ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _pickFavorite(
+                              context.read<MyAppState>().favorites),
+                      icon: Icon(Icons.favorite, size: 18),
+                      label: Text('Choose from favorites'),
                     ),
+                  ),
                   if (_systemId != null) ...[
                     const SizedBox(height: 12),
                     Row(

@@ -696,15 +696,14 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
                 onChanged: (id) => _chooseSystem(
                     systems.firstWhere((system) => system['id'] == id)),
               ),
-              if (favorites.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () => _pickFavorite(favorites, systemNames),
-                    icon: Icon(Icons.favorite, size: 18),
-                    label: Text('Choose from favorites'),
-                  ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _pickFavorite(favorites, systemNames),
+                  icon: Icon(Icons.favorite, size: 18),
+                  label: Text('Choose from favorites'),
                 ),
+              ),
               if (_systemId != null) ...[
                 SizedBox(height: 16),
                 Row(
