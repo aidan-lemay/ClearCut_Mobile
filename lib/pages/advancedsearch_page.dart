@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+enum _SortOrder { newest, oldest }
+
 /// The epoch-second range `[start, end)` to request for the picked times.
 ///
 /// A picked end covers its whole minute: the API's `before_ts` is exclusive,
@@ -64,6 +66,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   bool _loading = false;
   bool _loadingMore = false;
   bool _showParameters = true;
+  _SortOrder _sortOrder = _SortOrder.newest;
   bool _reachedRangeStart = false;
   int? _rangeStart;
   int? _nextBefore;
@@ -82,11 +85,23 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   bool get _busy => _loading || _loadingMore;
 
   List<Map<String, dynamic>> get _visibleResults {
-    if (_activeKeyword.isEmpty) return _results;
-    return [
-      for (final call in _results)
-        if ((call['transcript'] as String).contains(_activeKeyword)) call
-    ];
+    final matches = _activeKeyword.isEmpty
+        ? [..._results]
+        : [
+            for (final call in _results)
+              if ((call['transcript'] as String).contains(_activeKeyword)) call
+          ];
+    int time(Map<String, dynamic> call) => call['startTime'] as int? ?? 0;
+    matches.sort((a, b) {
+      final byTime = _sortOrder == _SortOrder.newest
+          ? time(b).compareTo(time(a))
+          : time(a).compareTo(time(b));
+      if (byTime != 0) return byTime;
+      return _sortOrder == _SortOrder.newest
+          ? '${b['id']}'.compareTo('${a['id']}')
+          : '${a['id']}'.compareTo('${b['id']}');
+    });
+    return matches;
   }
 
   @override
@@ -563,6 +578,31 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
     );
   }
 
+  Widget _buildSortButton() {
+    final label =
+        _sortOrder == _SortOrder.newest ? 'Newest first' : 'Oldest first';
+    return PopupMenuButton<_SortOrder>(
+      tooltip: 'Sort results',
+      initialValue: _sortOrder,
+      onSelected: (value) => setState(() => _sortOrder = value),
+      itemBuilder: (context) => [
+        PopupMenuItem(value: _SortOrder.newest, child: Text('Newest first')),
+        PopupMenuItem(value: _SortOrder.oldest, child: Text('Oldest first')),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sort, size: 18),
+            const SizedBox(width: 4),
+            Text(label, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatus(ThemeData theme) {
     final results = _visibleResults;
     final children = <Widget>[
@@ -577,8 +617,16 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
       if (!_busy && _error == null && _results.isEmpty && _reachedRangeStart)
         const Text('No calls found in that range.'),
       if (!_busy && _results.isNotEmpty)
-        Text('${results.length} ${results.length == 1 ? 'call' : 'calls'}'
-            '${_activeKeyword.isEmpty ? '' : ' matching "$_activeKeyword"'}'),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                  '${results.length} ${results.length == 1 ? 'call' : 'calls'}'
+                  '${_activeKeyword.isEmpty ? '' : ' matching "$_activeKeyword"'}'),
+            ),
+            _buildSortButton(),
+          ],
+        ),
       if (!_busy && _results.isNotEmpty && results.isEmpty)
         Text('No calls match "$_activeKeyword".'),
       if (!_busy && _results.isNotEmpty && _reachedRangeStart)
