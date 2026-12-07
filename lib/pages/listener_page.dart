@@ -1,14 +1,12 @@
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
+import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
-import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:audioplayers/audioplayers.dart';
 import 'package:provider/provider.dart';
-import 'dart:async';
 import 'dart:math' as math;
 import '../services/call_utils.dart';
 import '../services/sse_service.dart';
@@ -42,7 +40,7 @@ class ListenerPage extends StatefulWidget {
 }
 
 class _ListenerPageState extends State<ListenerPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, CallActionsMixin {
   List<Map<String, dynamic>> callData = [];
   bool isLoading = true;
   bool isLoadingMore = false;
@@ -51,8 +49,6 @@ class _ListenerPageState extends State<ListenerPage>
   bool loadMoreFailed = false;
   bool showFavorites = false;
   String transcriptQuery = '';
-  Set<String> transcribingCalls = {};
-  String? playingCallId;
 
   // The API has no search, so searching means paging back through history and
   // filtering here. This caps how many pages a search fetches by itself.
@@ -79,8 +75,6 @@ class _ListenerPageState extends State<ListenerPage>
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   late final SSEService _sseService;
-  AudioPlayer? _audioPlayer;
-  StreamSubscription<void>? _playerCompleteSubscription;
 
   String get _callsUrl {
     final talkgroupIds =
@@ -112,8 +106,7 @@ class _ListenerPageState extends State<ListenerPage>
     _sseService.stop();
     _scrollController.dispose();
     _searchController.dispose();
-    _playerCompleteSubscription?.cancel();
-    _audioPlayer?.dispose();
+    disposeCallActions();
     super.dispose();
   }
 
@@ -201,7 +194,7 @@ class _ListenerPageState extends State<ListenerPage>
           loadMoreFailed = true;
         });
       }
-      _showMessage("Couldn't load more calls.");
+      showMessage("Couldn't load more calls.");
       return false;
     } finally {
       if (mounted) {
@@ -258,7 +251,7 @@ class _ListenerPageState extends State<ListenerPage>
         final isPastIt =
             startTime != null && oldest != null && oldest < startTime;
         if (isPastIt || !hasMoreCalls || pages >= _revealPageLimit) {
-          _showMessage("Couldn't find the call from that notification.");
+          showMessage("Couldn't find the call from that notification.");
           return;
         }
         pages++;
@@ -299,7 +292,7 @@ class _ListenerPageState extends State<ListenerPage>
 
   Future<void> _refreshCalls() async {
     final succeeded = await fetchLatestCalls();
-    if (!succeeded) _showMessage("Couldn't refresh calls.");
+    if (!succeeded) showMessage("Couldn't refresh calls.");
   }
 
   void _handleStreamEvent(Map<String, dynamic> event) {
@@ -323,265 +316,36 @@ class _ListenerPageState extends State<ListenerPage>
     }
   }
 
-  Future<void> requestTranscription(String callId) async {
-    setState(() {
-      transcribingCalls.add(callId);
-    });
+  @override
+  String get callSystemId => widget.currentSystem;
 
-    try {
-      final response = await http
-          .post(
-            Uri.parse(
-                'https://clearcutradio.app/api/v1/calls/transcribe?id=$callId'),
-          )
-          .timeout(transcribeTimeout);
+  @override
+  AudioFiles get callAudioFiles => widget.audioFiles;
 
-      if (response.statusCode != 200) {
-        throw http.ClientException(
-            'Transcribe returned ${response.statusCode}');
-      }
-      // The transcript normally arrives over the stream, but pick it up here
-      // in case the stream was reconnecting when it was sent.
-      await fetchLatestCalls();
-    } catch (error) {
-      print('Error requesting transcription: $error');
-      _showMessage("Couldn't transcribe that call.");
-    } finally {
-      if (mounted) {
-        setState(() {
-          transcribingCalls.remove(callId);
-        });
-      }
-    }
-  }
-
-  AudioPlayer _ensureAudioPlayer() {
-    var player = _audioPlayer;
-    if (player == null) {
-      player = _audioPlayer = AudioPlayer();
-      _playerCompleteSubscription = player.onPlayerComplete.listen((_) {
-        if (mounted) {
-          setState(() {
-            playingCallId = null;
-          });
-        }
-      });
-    }
-    return player;
-  }
-
-  /// Plays a call, or stops it if it's the one already playing. Tapping a
-  /// different call switches straight to it.
-  Future<void> togglePlayback(Map<String, dynamic> call) async {
-    final callId = call['id'] as String?;
-    final audioFile = call['audioFile'] as String?;
-    if (callId == null || audioFile == null) return;
-
-    final player = _ensureAudioPlayer();
-    final isStopping = playingCallId == callId;
-
-    setState(() {
-      playingCallId = isStopping ? null : callId;
-    });
-
-    try {
-      if (isStopping) {
-        await player.stop();
-      } else {
-        await player.play(UrlSource(audioUrlFor(audioFile)));
-      }
-    } catch (error) {
-      print('Error playing/stopping audio: $error');
-      if (mounted && playingCallId == callId) {
-        setState(() {
-          playingCallId = null;
-        });
-      }
-      _showMessage("Couldn't play that call.");
-    }
-  }
-
-  void _showMessage(String message) {
-    if (!mounted) return;
-    // Clears queued messages too, so a result isn't stuck behind a progress
-    // message such as "Downloading audio...".
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  /// The actions a long press on a call offers.
-  Future<void> _showCallActions(Map<String, dynamic> call) async {
-    final audioFile = call['audioFile'] as String?;
-    final action = await showModalBottomSheet<void Function()>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.link),
-              title: Text('Copy Audio Link'),
-              enabled: audioFile != null,
-              onTap: () =>
-                  Navigator.of(context).pop(() => _copyAudioLink(call)),
-            ),
-            ListTile(
-              leading: Icon(Icons.download),
-              title: Text('Download Audio'),
-              enabled: audioFile != null,
-              onTap: () =>
-                  Navigator.of(context).pop(() => _downloadAudio(call)),
-            ),
-            ListTile(
-              leading: Icon(Icons.edit_note),
-              title: Text('Correct Transcript'),
-              enabled: call['id'] is String,
-              onTap: () =>
-                  Navigator.of(context).pop(() => _correctTranscript(call)),
-            ),
-          ],
-        ),
-      ),
-    );
-    // Run once the sheet has closed, so messages and dialogs show over the page.
-    if (mounted) action?.call();
-  }
-
-  Future<void> _copyAudioLink(Map<String, dynamic> call) async {
-    final audioFile = call['audioFile'] as String;
-    await Clipboard.setData(ClipboardData(text: audioUrlFor(audioFile)));
-    _showMessage('Audio link copied.');
-  }
-
-  Future<void> _downloadAudio(Map<String, dynamic> call) async {
-    final audioFile = call['audioFile'] as String;
-    final fileName = audioFileName(audioFile);
-    _showMessage('Downloading audio...');
-    final Uint8List bytes;
-    try {
-      final response = await http
-          .get(Uri.parse(audioUrlFor(audioFile)))
-          .timeout(audioDownloadTimeout);
-      if (response.statusCode != 200) {
-        throw http.ClientException('Audio returned ${response.statusCode}');
-      }
-      bytes = response.bodyBytes;
-    } catch (error) {
-      print('Error downloading audio: $error');
-      _showMessage("Couldn't download that call's audio.");
-      return;
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    try {
-      final saved = await widget.audioFiles
-          .save(fileName, bytes, audioMimeType(fileName));
-      if (saved) _showMessage('Audio saved.');
-    } catch (error) {
-      print('Error saving audio: $error');
-      _showMessage("Couldn't save the audio.");
-    }
-  }
-
-  Future<void> _correctTranscript(Map<String, dynamic> call) async {
-    final original = call['transcript'] as String;
-    final corrected = await showDialog<String>(
-      context: context,
-      builder: (context) => _CorrectTranscriptDialog(original: original),
-    );
-    if (corrected == null || !mounted) return;
-    try {
-      final outcome = await TranscriptCorrections.submit(TranscriptCorrection(
-        callId: call['id'] as String,
-        systemId: widget.currentSystem,
-        talkgroupId: call['talkgroup'] as int?,
-        audioFile: call['audioFile'] as String? ?? '',
-        original: original,
-        corrected: corrected,
-      ));
-      _showMessage(outcome.isSent
-          ? 'Correction submitted'
-          : outcome.isQueued
-              ? 'Correction saved. It will be sent when the server can be '
-                  'reached.'
-              : "Correction not accepted: ${outcome.rejection}");
-    } catch (error) {
-      print('Error saving correction: $error');
-      _showMessage("Couldn't save the correction.");
-    }
+  @override
+  Future<void> onTranscribed(String callId) async {
+    await fetchLatestCalls();
   }
 
   Widget _buildCallCard(Map<String, dynamic> call) {
-    final transcriptText = call['transcript'] as String;
-    final callId = call['id'] as String?;
-    final isTranscribing = transcribingCalls.contains(callId);
-
     final talkgroupName = widget.selectedTalkgroups.firstWhere(
       (tg) => tg['id'] == call['talkgroup'],
       orElse: () => {'name': 'Unknown Talkgroup'},
     )['name'];
-
-    final startTime = call['startTime'] as int?;
-    final duration = formatDuration(startTime, call['endTime'] as int?);
-    final details = [
-      if (startTime != null) formatTimestamp(startTime),
-      if (duration.isNotEmpty) duration,
-    ].join(' | ');
-
     final isHighlighted = _isHighlighted(call);
+    final callId = call['id'] as String?;
 
-    final card = Card(
-      key: isHighlighted ? ValueKey('highlighted-call') : null,
-      margin: EdgeInsets.symmetric(vertical: 8),
-      shape: isHighlighted
-          ? RoundedRectangleBorder(
-              side: BorderSide(
-                  color: Theme.of(context).colorScheme.primary, width: 2),
-              borderRadius: BorderRadius.circular(12),
-            )
-          : null,
-      // TalkBack reads this as "double-tap and hold to show call actions".
-      child: Semantics(
-        onLongPressHint: 'show call actions',
-        child: ListTile(
-          onLongPress: () => _showCallActions(call),
-          title: Text(
-            talkgroupName,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              transcriptText.isNotEmpty
-                  ? Text(transcriptText, style: TextStyle(fontSize: 14))
-                  : TextButton(
-                      onPressed: callId != null && !isTranscribing
-                          ? () => requestTranscription(callId)
-                          : null, // Disable while transcribing
-                      child: Text(isTranscribing
-                          ? 'Transcribing...'
-                          : 'Transcribe Call'),
-                    ),
-              SizedBox(height: 10),
-              Text(
-                details,
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-            ],
-          ),
-          trailing: IconButton(
-            tooltip: playingCallId != null && playingCallId == callId
-                ? 'Stop call'
-                : 'Play call',
-            icon: Icon(playingCallId != null && playingCallId == callId
-                ? Icons.stop
-                : Icons.play_arrow),
-            onPressed: () => togglePlayback(call),
-          ),
-        ),
-      ),
+    final card = CallCard(
+      call: call,
+      talkgroupName: talkgroupName,
+      highlighted: isHighlighted,
+      isPlaying: callId != null && playingCallId == callId,
+      isTranscribing: callId != null && transcribingCalls.contains(callId),
+      onPlay: () => togglePlayback(call),
+      onTranscribe: () {
+        if (callId != null) transcribeCall(callId);
+      },
+      onLongPress: () => showCallActions(call),
     );
     // Found by the scroll to the call a notification was about.
     return isHighlighted ? KeyedSubtree(key: _highlightKey, child: card) : card;
@@ -759,7 +523,7 @@ class _ListenerPageState extends State<ListenerPage>
                             context.read<MyAppState>().addFavorite(
                                 widget.currentSystem,
                                 widget.selectedTalkgroups);
-                            _showMessage('Added to favorites!');
+                            showMessage('Added to favorites!');
                           },
                           child: Text('Add to Favorites'),
                         ),
@@ -768,81 +532,6 @@ class _ListenerPageState extends State<ListenerPage>
                 ],
               ),
             ),
-    );
-  }
-}
-
-/// Edits a call's transcript. Pops the corrected text, or null if cancelled.
-class _CorrectTranscriptDialog extends StatefulWidget {
-  final String original;
-
-  const _CorrectTranscriptDialog({required this.original});
-
-  @override
-  State<_CorrectTranscriptDialog> createState() =>
-      _CorrectTranscriptDialogState();
-}
-
-class _CorrectTranscriptDialogState extends State<_CorrectTranscriptDialog> {
-  late final _text = TextEditingController(text: widget.original);
-
-  @override
-  void initState() {
-    super.initState();
-    _text.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  String get _corrected => _text.text.trim();
-
-  bool get _canSubmit =>
-      _corrected.isNotEmpty && _corrected != widget.original.trim();
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Correct Transcript'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.original.isEmpty
-                ? 'This call has no transcript. Write what was said, as '
-                    'closely as you can.'
-                : 'Fix any words the transcript got wrong. Corrections are '
-                    'used to make transcripts more accurate.'),
-            SizedBox(height: 16),
-            TextField(
-              controller: _text,
-              autofocus: true,
-              minLines: 3,
-              maxLines: 8,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Transcript',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text('Cancel'),
-        ),
-        TextButton(
-          onPressed:
-              _canSubmit ? () => Navigator.of(context).pop(_corrected) : null,
-          child: Text('Submit'),
-        ),
-      ],
     );
   }
 }

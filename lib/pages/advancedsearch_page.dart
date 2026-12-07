@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/call_card.dart';
+import 'package:clearcut_mobile/services/api.dart';
+import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:clearcut_mobile/services/call_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -39,16 +42,22 @@ import 'package:provider/provider.dart';
 }
 
 class AdvancedSearch extends StatefulWidget {
+  /// Where downloaded call audio is saved.
+  final AudioFiles audioFiles;
+
+  const AdvancedSearch({super.key, this.audioFiles = const DeviceAudioFiles()});
+
   @override
   State<AdvancedSearch> createState() => _AdvancedSearchState();
 }
 
-class _AdvancedSearchState extends State<AdvancedSearch> {
+class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   // The API returns at most a few hundred calls per request, so a search
   // fetches a bounded number of pages at a time, like the call list does.
   static const _pageLimit = 12;
 
   String? _systemId;
+  String? _activeSystemId;
   final _selected = <int, Map<String, dynamic>>{};
   final _searchController = TextEditingController();
   final _keyword = TextEditingController();
@@ -80,6 +89,17 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
       for (final call in _results)
         if ((call['transcript'] as String).contains(_activeKeyword)) call
     ];
+  }
+
+  @override
+  String get callSystemId => _activeSystemId ?? _systemId ?? '';
+
+  @override
+  AudioFiles get callAudioFiles => widget.audioFiles;
+
+  @override
+  Future<void> onTranscribed(String callId) async {
+    await _search();
   }
 
   Future<void> _loadTalkgroups() async {
@@ -120,6 +140,61 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
     setState(() {
       _systemId = id;
       _selected.clear();
+      _talkgroups = [];
+      _tgLoading = false;
+      _resetSearch();
+    });
+    _loadTalkgroups();
+  }
+
+  Future<void> _pickFavorite(List<Map<String, dynamic>> favorites) async {
+    final systemNames = {
+      for (final system in context.read<MyAppState>().allSystems)
+        system['id']: system['name']
+    };
+    final favorite = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Text('Favorites',
+                  style: Theme.of(context).textTheme.titleMedium),
+            ),
+            for (final favorite in favorites)
+              ListTile(
+                leading: Icon(Icons.favorite),
+                title: Text(
+                    favorite['talkgroups'].map((tg) => tg['name']).join(', ')),
+                subtitle: Text(
+                    '${systemNames[favorite['systemId']] ?? favorite['systemId']}'),
+                onTap: () => Navigator.of(context).pop(favorite),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (favorite == null || !mounted) return;
+    _chooseFavorite(favorite);
+  }
+
+  /// Selects a favorite's system and talkgroups, whichever system it's from.
+  void _chooseFavorite(Map<String, dynamic> favorite) {
+    final systemId = favorite['systemId'];
+    final talkgroups = favorite['talkgroups'];
+    if (systemId is! String || talkgroups is! List) return;
+    setState(() {
+      _systemId = systemId;
+      _selected.clear();
+      for (final tg in talkgroups) {
+        if (tg is Map && tg['id'] is int) {
+          _selected[tg['id'] as int] = {'id': tg['id'], 'name': tg['name']};
+        }
+      }
       _talkgroups = [];
       _tgLoading = false;
       _resetSearch();
@@ -168,6 +243,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
       _reachedRangeStart = false;
       _rangeStart = range.start;
       _nextBefore = range.end;
+      _activeSystemId = _systemId;
       _activeTalkgroups = _selected.keys.join(',');
       _activeKeyword = _keyword.text.trim().toLowerCase();
       _results.clear();
@@ -264,6 +340,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
 
   @override
   void dispose() {
+    disposeCallActions();
     _searchController.dispose();
     _keyword.dispose();
     super.dispose();
@@ -276,8 +353,6 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
     if (_systemId != null && !systems.any((s) => s['id'] == _systemId)) {
       systems.add({'id': _systemId, 'name': _systemId});
     }
-    final favorites =
-        appState.favorites.where((f) => f['systemId'] == _systemId).toList();
     final theme = Theme.of(context);
     final query = _searchController.text.trim().toLowerCase();
     final filteredTgs = _talkgroups.where((tg) {
@@ -318,6 +393,17 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
                               systems.firstWhere((s) => s['id'] == id));
                         },
                 ),
+                if (appState.favorites.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _pickFavorite(appState.favorites),
+                      icon: Icon(Icons.favorite, size: 18),
+                      label: Text('Choose from favorites'),
+                    ),
+                  ),
                 if (_systemId != null) ...[
                   const SizedBox(height: 12),
                   Row(
@@ -326,42 +412,6 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
                         child: Text('Talkgroups (${_selected.length} chosen)',
                             style: theme.textTheme.titleSmall),
                       ),
-                      if (favorites.isNotEmpty)
-                        PopupMenuButton<Map<String, dynamic>>(
-                          tooltip: 'Add from a favorite',
-                          enabled: !_busy,
-                          onSelected: (favorite) => setState(() {
-                            _resetSearch();
-                            for (final tg in favorite['talkgroups']) {
-                              _selected[tg['id']] = {
-                                'id': tg['id'],
-                                'name': tg['name']
-                              };
-                            }
-                          }),
-                          itemBuilder: (context) => [
-                            for (final favorite in favorites)
-                              PopupMenuItem(
-                                value: favorite,
-                                child: Text(
-                                    favorite['talkgroups']
-                                        .map((tg) => tg['name'])
-                                        .join(', '),
-                                    overflow: TextOverflow.ellipsis),
-                              ),
-                          ],
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.favorite, size: 18),
-                                SizedBox(width: 4),
-                                Text('From favorite'),
-                              ],
-                            ),
-                          ),
-                        ),
                       if (_selected.isNotEmpty)
                         TextButton(
                           onPressed: _busy
@@ -532,20 +582,22 @@ class _AdvancedSearchState extends State<AdvancedSearch> {
   }
 
   Widget _buildResult(Map<String, dynamic> call) {
-    final startTime = call['startTime'] as int?;
     final talkgroupId = call['talkgroup'] as int?;
     final talkgroup = talkgroupId == null
         ? 'Unknown talkgroup'
         : (_selected[talkgroupId]?['name'] ?? 'Talkgroup $talkgroupId');
-    final details = [
-      if (startTime != null) formatTimestamp(startTime),
-      talkgroup,
-    ].join(' · ');
-    final transcript = call['transcript'] as String;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(transcript.isEmpty ? 'No transcript' : transcript),
-      subtitle: Text(details, style: const TextStyle(fontSize: 12)),
+    final callId = call['id'] as String?;
+
+    return CallCard(
+      call: call,
+      talkgroupName: talkgroup,
+      isPlaying: callId != null && playingCallId == callId,
+      isTranscribing: callId != null && transcribingCalls.contains(callId),
+      onPlay: () => togglePlayback(call),
+      onTranscribe: () {
+        if (callId != null) transcribeCall(callId);
+      },
+      onLongPress: () => showCallActions(call),
     );
   }
 }
