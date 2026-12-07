@@ -67,6 +67,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
 
   bool _loading = false;
   bool _loadingMore = false;
+  bool _showParameters = true;
   bool _reachedRangeStart = false;
   int? _rangeStart;
   int? _nextBefore;
@@ -216,6 +217,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
 
     final request = ++_request;
     setState(() {
+      _showParameters = false;
       _loading = true;
       _loadingMore = false;
       _error = null;
@@ -350,137 +352,141 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButtonFormField<String>(
-                  initialValue: _systemId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'System',
-                    border: OutlineInputBorder(),
+                _buildParametersHeader(systems),
+                if (_showParameters) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: _systemId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'System',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final system in systems)
+                        DropdownMenuItem(
+                          value: system['id'] as String,
+                          child: Text(system['name'] as String,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (id) {
+                            if (id == null) return;
+                            _chooseSystem(
+                                systems.firstWhere((s) => s['id'] == id));
+                          },
                   ),
-                  items: [
-                    for (final system in systems)
-                      DropdownMenuItem(
-                        value: system['id'] as String,
-                        child: Text(system['name'] as String,
-                            overflow: TextOverflow.ellipsis),
+                  if (appState.favorites.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => _pickFavorite(appState.favorites),
+                        icon: Icon(Icons.favorite, size: 18),
+                        label: Text('Choose from favorites'),
+                      ),
+                    ),
+                  if (_systemId != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('Talkgroups (${_selected.length} chosen)',
+                              style: theme.textTheme.titleSmall),
+                        ),
+                        if (_selected.isNotEmpty)
+                          TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() {
+                                      _selected.clear();
+                                      _resetSearch();
+                                    }),
+                            child: Text('Clear'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _searchController,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Search talkgroups',
+                        prefixIcon: Icon(Icons.search),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_tgLoading)
+                      const Center(child: CircularProgressIndicator())
+                    else
+                      SizedBox(
+                        height: 120,
+                        child: ListView(
+                          children: [
+                            for (final tg in filteredTgs)
+                              CheckboxListTile(
+                                value: _selected.containsKey(tg['id']),
+                                title: Text(tg['name'] as String),
+                                onChanged: _busy
+                                    ? null
+                                    : (v) {
+                                        setState(() {
+                                          _resetSearch();
+                                          if (v == true) {
+                                            _selected[tg['id']] = {
+                                              'id': tg['id'],
+                                              'name': tg['name']
+                                            };
+                                          } else {
+                                            _selected.remove(tg['id']);
+                                          }
+                                        });
+                                      },
+                              ),
+                          ],
+                        ),
                       ),
                   ],
-                  onChanged: _busy
-                      ? null
-                      : (id) {
-                          if (id == null) return;
-                          _chooseSystem(
-                              systems.firstWhere((s) => s['id'] == id));
-                        },
-                ),
-                if (appState.favorites.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => _pickFavorite(appState.favorites),
-                      icon: Icon(Icons.favorite, size: 18),
-                      label: Text('Choose from favorites'),
-                    ),
-                  ),
-                if (_systemId != null) ...[
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
-                        child: Text('Talkgroups (${_selected.length} chosen)',
-                            style: theme.textTheme.titleSmall),
-                      ),
-                      if (_selected.isNotEmpty)
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() {
-                                    _selected.clear();
-                                    _resetSearch();
-                                  }),
-                          child: Text('Clear'),
+                        child: TextButton(
+                          onPressed: () => _pickDate(true),
+                          child: Text(_start == null
+                              ? 'Start date'
+                              : _start!.toLocal().toString().split(' ').first),
                         ),
+                      ),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => _pickDate(false),
+                          child: Text(_end == null
+                              ? 'End date'
+                              : _end!.toLocal().toString().split(' ').first),
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 8),
                   TextField(
-                    controller: _searchController,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Search talkgroups',
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder(),
-                    ),
+                    controller: _keyword,
+                    onChanged: (_) {
+                      if (_results.isNotEmpty || _error != null) {
+                        setState(_resetSearch);
+                      }
+                    },
+                    decoration: const InputDecoration(hintText: 'Keyword'),
                   ),
                   const SizedBox(height: 8),
-                  if (_tgLoading)
-                    const Center(child: CircularProgressIndicator())
-                  else
-                    SizedBox(
-                      height: 120,
-                      child: ListView(
-                        children: [
-                          for (final tg in filteredTgs)
-                            CheckboxListTile(
-                              value: _selected.containsKey(tg['id']),
-                              title: Text(tg['name'] as String),
-                              onChanged: _busy
-                                  ? null
-                                  : (v) {
-                                      setState(() {
-                                        _resetSearch();
-                                        if (v == true) {
-                                          _selected[tg['id']] = {
-                                            'id': tg['id'],
-                                            'name': tg['name']
-                                          };
-                                        } else {
-                                          _selected.remove(tg['id']);
-                                        }
-                                      });
-                                    },
-                            ),
-                        ],
-                      ),
-                    ),
+                  ElevatedButton(
+                    onPressed: _busy ? null : _search,
+                    child: Text(_busy ? 'Searching...' : 'Search'),
+                  ),
                 ],
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () => _pickDate(true),
-                        child: Text(_start == null
-                            ? 'Start date'
-                            : _start!.toLocal().toString().split(' ').first),
-                      ),
-                    ),
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () => _pickDate(false),
-                        child: Text(_end == null
-                            ? 'End date'
-                            : _end!.toLocal().toString().split(' ').first),
-                      ),
-                    ),
-                  ],
-                ),
-                TextField(
-                  controller: _keyword,
-                  onChanged: (_) {
-                    if (_results.isNotEmpty || _error != null) {
-                      setState(_resetSearch);
-                    }
-                  },
-                  decoration: const InputDecoration(hintText: 'Keyword'),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  onPressed: _busy ? null : _search,
-                  child: Text(_busy ? 'Searching...' : 'Search'),
-                ),
               ],
             ),
           ),
@@ -501,6 +507,43 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
           sliver: SliverToBoxAdapter(child: _buildFooter()),
         ),
       ],
+    );
+  }
+
+  Widget _buildParametersHeader(List<Map<String, dynamic>> systems) {
+    final system = _systemId == null
+        ? null
+        : systems.firstWhere((s) => s['id'] == _systemId,
+            orElse: () => {'name': _systemId});
+    final summary = [
+      if (system != null) system['name'] as String,
+      if (_selected.isNotEmpty)
+        '${_selected.length} talkgroup${_selected.length == 1 ? '' : 's'}',
+    ].join(' · ');
+
+    return InkWell(
+      onTap: () => setState(() => _showParameters = !_showParameters),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Search parameters',
+                      style: Theme.of(context).textTheme.titleSmall),
+                  if (!_showParameters && summary.isNotEmpty)
+                    Text(summary,
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+            ),
+            Icon(_showParameters ? Icons.expand_less : Icons.expand_more),
+          ],
+        ),
+      ),
     );
   }
 
