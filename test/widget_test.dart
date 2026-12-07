@@ -2516,6 +2516,70 @@ void main() {
         await leave(tester);
       }, () => api.client);
     });
+
+    testWidgets('results play and long-press for the call actions',
+        (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Play call'));
+        await tester.pump();
+        expect(find.byTooltip('Stop call'), findsOneWidget);
+
+        await tester.longPress(find.text('fire on main'));
+        await tester.pumpAndSettle();
+        expect(find.text('Copy Audio Link'), findsOneWidget);
+        expect(find.text('Download Audio'), findsOneWidget);
+        expect(find.text('Correct Transcript'), findsOneWidget);
+
+        await tester.tapAt(const Offset(400, 50));
+        await tester.pumpAndSettle();
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a favorite fills its system and talkgroups', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'favorites': jsonEncode([
+          favoriteOf(1),
+          {
+            'systemId': 'other',
+            'talkgroups': [talkgroup(9, 'Elsewhere')]
+          },
+        ]),
+      });
+      final api = FakeApi()
+        ..systems = [
+          {'id': 'sys', 'name': 'Test System'},
+          {'id': 'other', 'name': 'Other System'},
+        ]
+        ..talkgroupsBySystem['other'] = [talkgroup(9, 'Elsewhere')];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await tester.tap(find.text('Choose from favorites'));
+        await tester.pumpAndSettle();
+        expect(find.text('Favorites'), findsOneWidget);
+        await tester.tap(find.text('Elsewhere'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Other System'), findsOneWidget);
+        expect(find.text('Talkgroups (1 chosen)'), findsOneWidget);
+        expect(find.text('Elsewhere'), findsWidgets);
+        expect(find.byType(Checkbox), findsOneWidget);
+        expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+        await leave(tester);
+      }, () => api.client);
+    });
   });
 
   group('app', () {

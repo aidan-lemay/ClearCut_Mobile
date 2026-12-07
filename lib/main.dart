@@ -1,5 +1,6 @@
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
@@ -13,14 +14,6 @@ import 'package:http/http.dart' as http;
 import 'package:collection/collection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
-
-const apiTimeout = Duration(seconds: 15);
-
-// A transcribe request may not return until the server has finished the work.
-const transcribeTimeout = Duration(seconds: 90);
-
-// Call audio is small, but allow for a slow mobile connection.
-const audioDownloadTimeout = Duration(seconds: 60);
 
 /* Clearcut API Paths:
 Audio: https://audio.clearcutradio.app/audio/[SYSTEM NAME]/[TGID]/[FILE NAME]
