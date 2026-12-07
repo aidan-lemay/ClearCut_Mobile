@@ -2635,6 +2635,38 @@ void main() {
       }, () => api.client);
     });
 
+    testWidgets('results sort newest or oldest first', (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('old', now - 120, transcript: {'text': 'older call'}),
+            call('new', now - 60, transcript: {'text': 'newer call'}),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        // The API order isn't trusted: the default is newest first.
+        expect(tester.getTopLeft(find.text('newer call')).dy,
+            lessThan(tester.getTopLeft(find.text('older call')).dy));
+
+        await tester.tap(find.text('Newest first'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Oldest first'));
+        await tester.pumpAndSettle();
+        expect(find.text('Oldest first'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('older call')).dy,
+            lessThan(tester.getTopLeft(find.text('newer call')).dy));
+        await leave(tester);
+      }, () => api.client);
+    });
+
     testWidgets('a favorite fills its system and talkgroups', (tester) async {
       SharedPreferences.setMockInitialValues({
         'favorites': jsonEncode([
