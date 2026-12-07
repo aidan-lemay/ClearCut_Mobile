@@ -2514,4 +2514,39 @@ void main() {
       }, () => api.client);
     });
   });
+
+  group('app', () {
+    testWidgets('back at the root asks before exiting', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        await tester.pumpWidget(MyApp());
+        await tester.pumpAndSettle();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Exit app?'), findsOneWidget);
+        expect(calls.where((c) => c.method == 'SystemNavigator.pop'), isEmpty);
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Exit app?'), findsNothing);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        expect(
+            calls.where((c) => c.method == 'SystemNavigator.pop'), hasLength(1));
+      }, () => api.client);
+    });
+  });
 }
