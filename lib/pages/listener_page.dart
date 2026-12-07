@@ -571,24 +571,14 @@ class _ListenerPageState extends State<ListenerPage>
               ),
             ],
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: playingCallId != null && playingCallId == callId
-                    ? 'Stop call'
-                    : 'Play call',
-                icon: Icon(playingCallId != null && playingCallId == callId
-                    ? Icons.stop
-                    : Icons.play_arrow),
-                onPressed: () => togglePlayback(call),
-              ),
-              IconButton(
-                tooltip: 'More actions',
-                icon: Icon(Icons.more_vert),
-                onPressed: () => _showCallActions(call),
-              ),
-            ],
+          trailing: IconButton(
+            tooltip: playingCallId != null && playingCallId == callId
+                ? 'Stop call'
+                : 'Play call',
+            icon: Icon(playingCallId != null && playingCallId == callId
+                ? Icons.stop
+                : Icons.play_arrow),
+            onPressed: () => togglePlayback(call),
           ),
         ),
       ),
@@ -759,11 +749,6 @@ class _ListenerPageState extends State<ListenerPage>
                     },
                   ),
                   SizedBox(height: 16),
-                  Text(
-                    'Long-press a call for more actions.',
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                  SizedBox(height: 8),
                   Expanded(child: _buildCallList()),
                   if (!isFavorite)
                     Center(

@@ -66,6 +66,38 @@ class InfoPage extends StatelessWidget {
             ),
             const _VersionText(),
             Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "What's new",
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Advanced Search finds historical calls for a system and '
+                    'its talkgroups between two dates, with an optional '
+                    'keyword. It pages back through the whole range.',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Long-press a call for actions, like copying its audio '
+                    'link, downloading the audio, or correcting the '
+                    'transcript.',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Pressing the Android back button on the main screen now '
+                    'asks before closing the app.',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
               padding: const EdgeInsets.all(10.0),
               child: ElevatedButton(
                 onPressed: () => _open(
