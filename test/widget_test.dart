@@ -2587,6 +2587,32 @@ void main() {
       }, () => api.client);
     });
 
+    testWidgets('the parameters collapse to show the results',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Search parameters'), findsOneWidget);
+        expect(find.text('Search talkgroups'), findsNothing);
+        expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+        expect(find.text('fire on main'), findsOneWidget);
+
+        await tester.tap(find.text('Search parameters'));
+        await tester.pumpAndSettle();
+        expect(find.text('Search talkgroups'), findsOneWidget);
+        await leave(tester);
+      }, () => api.client);
+    });
+
     testWidgets('a favorite fills its system and talkgroups', (tester) async {
       SharedPreferences.setMockInitialValues({
         'favorites': jsonEncode([
