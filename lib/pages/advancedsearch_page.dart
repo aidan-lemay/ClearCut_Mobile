@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/call_card.dart';
+import 'package:clearcut_mobile/pages/favorites_sheet.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:clearcut_mobile/services/call_utils.dart';
@@ -148,35 +149,14 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   }
 
   Future<void> _pickFavorite(List<Map<String, dynamic>> favorites) async {
-    final systemNames = {
+    final systemNames = <String, String>{
       for (final system in context.read<MyAppState>().allSystems)
-        system['id']: system['name']
+        system['id'] as String: system['name'] as String
     };
-    final favorite = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Text('Favorites',
-                  style: Theme.of(context).textTheme.titleMedium),
-            ),
-            for (final favorite in favorites)
-              ListTile(
-                leading: Icon(Icons.favorite),
-                title: Text(
-                    favorite['talkgroups'].map((tg) => tg['name']).join(', ')),
-                subtitle: Text(
-                    '${systemNames[favorite['systemId']] ?? favorite['systemId']}'),
-                onTap: () => Navigator.of(context).pop(favorite),
-              ),
-          ],
-        ),
-      ),
+    final favorite = await showFavoritesSheet(
+      context,
+      favorites: favorites,
+      systemNames: systemNames,
     );
     if (favorite == null || !mounted) return;
     _chooseFavorite(favorite);

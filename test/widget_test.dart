@@ -1762,6 +1762,45 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('a favorite fills the rule from a bottom sheet',
+          (tester) async {
+        useTallScreen(tester);
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([
+            favoriteOf(1),
+            {
+              'systemId': 'other',
+              'talkgroups': [talkgroup(9, 'Elsewhere')]
+            },
+          ]),
+        });
+        final api = FakeApi()
+          ..systems = [
+            {'id': 'sys', 'name': 'Test System'},
+            {'id': 'other', 'name': 'Other System'},
+          ]
+          ..talkgroupsBySystem['other'] = [talkgroup(9, 'Elsewhere')];
+        await http.runWithClient(() async {
+          await tester.pumpWidget(ChangeNotifierProvider(
+            create: (_) => MyAppState(push: FakePush()),
+            child: MaterialApp(home: RuleEditorPage()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Choose from favorites'));
+          await tester.pumpAndSettle();
+          expect(find.text('Favorites'), findsOneWidget);
+          expect(find.text('Other System'), findsOneWidget);
+          await tester.tap(find.text('Elsewhere'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(find.text('Other System'), findsOneWidget);
+          expect(find.text('Talkgroups (1 chosen)'), findsOneWidget);
+          expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+        }, () => api.client);
+      });
+
       testWidgets('pausing, resuming, and a relay that can\'t push',
           (tester) async {
         useTallScreen(tester);
