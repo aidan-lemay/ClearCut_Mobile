@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:clearcut_core/call_utils.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
+import 'package:clearcut_mobile/services/start_page.dart';
 
 export 'package:clearcut_core/call_utils.dart' show isValidSystemId;
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +17,15 @@ const backupVersion = 1;
 
 const favoritesBackupKind = 'favorites';
 const settingsBackupKind = 'settings';
+const alertRulesBackupKind = 'alertRules';
+
+/// What each kind of backup is called, and the button that imports it, for
+/// telling the user they picked the wrong kind of file.
+const _kindNames = {
+  favoritesBackupKind: ('a favorites backup', 'Import Favorites'),
+  settingsBackupKind: ('a settings backup', 'Import Settings'),
+  alertRulesBackupKind: ('an alert rules backup', 'Import Alert Rules'),
+};
 
 /// A backup file that can't be imported. [message] is written for the user.
 class BackupException implements Exception {
@@ -47,9 +57,10 @@ Map<String, dynamic> _decode(String text, String kind) {
     throw BackupException("This file isn't a Clearcut Mobile backup.");
   }
   if (decoded['kind'] != kind) {
-    throw BackupException(kind == favoritesBackupKind
-        ? 'This is a settings backup. Use Import Settings for it.'
-        : 'This is a favorites backup. Use Import Favorites for it.');
+    final other = _kindNames[decoded['kind']];
+    throw BackupException(other == null
+        ? "This backup can't be imported here."
+        : 'This is ${other.$1}. Use ${other.$2} for it.');
   }
   final version = decoded['version'];
   if (version is! int || version > backupVersion) {
@@ -96,21 +107,28 @@ List<Map<String, dynamic>> parseFavoritesBackup(String text) {
 class SettingsBackup {
   final List<Map<String, dynamic>> hiddenSystems;
   final NotificationBackup notifications;
+
+  /// Null in backups from before the start page was included.
+  final StartPage? startPage;
   SettingsBackup(
-      {required this.hiddenSystems, NotificationBackup? notifications})
+      {required this.hiddenSystems,
+      NotificationBackup? notifications,
+      this.startPage})
       : notifications = notifications ?? NotificationBackup();
 }
 
-/// [notifications] is the relay address and alert rules. The access key is
-/// never part of a backup.
+/// [notifications] is the relay connection, including the access key, so a
+/// settings backup should be kept private. Alert rules have their own backup.
 String exportSettings({
   required List<Map<String, dynamic>> hiddenSystems,
   Map<String, dynamic>? notifications,
+  StartPage? startPage,
 }) =>
     _encode(settingsBackupKind, {
       'settings': {
         'hiddenSystems': hiddenSystems,
         if (notifications != null) 'notifications': notifications,
+        if (startPage != null) 'startPage': startPage.toJson(),
       },
     });
 
@@ -137,8 +155,30 @@ SettingsBackup parseSettingsBackup(String text) {
   } on FormatException {
     throw damaged;
   }
+  final startPage = settings['startPage'];
   return SettingsBackup(
-      hiddenSystems: hiddenSystems, notifications: notifications);
+    hiddenSystems: hiddenSystems,
+    notifications: notifications,
+    // A damaged start page falls back to Systems rather than failing the
+    // whole import.
+    startPage: startPage == null ? null : StartPage.fromJson(startPage),
+  );
+}
+
+/// Alert rules on their own, for sharing rules without the rest of the
+/// settings. The relay address and access key aren't included.
+String exportAlertRules(List<AlertRule> rules) => _encode(
+    alertRulesBackupKind, {'rules': [for (final rule in rules) rule.toJson()]});
+
+List<AlertRule> parseAlertRulesBackup(String text) {
+  final rules = _decode(text, alertRulesBackupKind)['rules'];
+  final damaged = BackupException('The alert rules in this file are damaged.');
+  if (rules is! List) throw damaged;
+  try {
+    return [for (final rule in rules) AlertRule.fromJson(rule)];
+  } on FormatException {
+    throw damaged;
+  }
 }
 
 

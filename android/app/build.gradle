@@ -4,10 +4,27 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+// A dev build installs next to the Play version, under its own package name
+// and app name, with its own data:
+//   flutter build apk --release -P dev=true
+def devBuild = project.findProperty("dev") in ["true", "1", "yes"]
+def appId = "com.aidanlemay.clearcut_mobile" + (devBuild ? ".dev" : "")
+
 // Push notifications need a Firebase config, which is kept out of the repo.
 // Builds without it work, with notifications turned off. See the README.
-if (file("google-services.json").exists()) {
+// The config must also list this build's package name, so a dev build only
+// gets push once the dev package is added to the Firebase project.
+def googleServices = file("google-services.json")
+def firebaseKnowsApp = googleServices.exists() &&
+        new groovy.json.JsonSlurper().parse(googleServices).client.any {
+            it.client_info.android_client_info.package_name == appId
+        }
+if (firebaseKnowsApp) {
     apply plugin: "com.google.gms.google-services"
+} else if (googleServices.exists()) {
+    logger.warn("google-services.json has no app for $appId, so this " +
+            "build has no push notifications. Add $appId to the Firebase " +
+            "project and download google-services.json again.")
 }
 
 // The release signing key is described in android/key.properties, which is
@@ -32,13 +49,15 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.aidanlemay.clearcut_mobile"
+        applicationId = appId
+        manifestPlaceholders["appName"] =
+                devBuild ? "Clearcut Dev" : "Clearcut Mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionName = flutter.versionName + (devBuild ? "-dev" : "")
     }
 
     signingConfigs {

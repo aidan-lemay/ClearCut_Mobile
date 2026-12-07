@@ -1,11 +1,13 @@
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
+import 'package:clearcut_mobile/services/api.dart';
+import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:audioplayers/audioplayers.dart';
 import 'package:provider/provider.dart';
-import 'dart:async';
+import 'dart:math' as math;
 import '../services/call_utils.dart';
 import '../services/sse_service.dart';
 
@@ -13,13 +15,24 @@ class ListenerPage extends StatefulWidget {
   final List<dynamic> selectedTalkgroups;
   final String currentSystem;
 
-  /// A call to mark, such as the one a notification was about.
+  /// A call to mark, such as the one a notification was about. If it's older
+  /// than the newest page of calls, older pages are loaded until it's found,
+  /// and the list scrolls to it.
   final String? highlightCallId;
+
+  /// When [highlightCallId] started, in epoch seconds, so the search for it
+  /// can stop once the list is older than that. Optional.
+  final int? highlightStartTime;
+
+  /// Where downloaded call audio is saved.
+  final AudioFiles audioFiles;
 
   ListenerPage({
     required this.selectedTalkgroups,
     required this.currentSystem,
     this.highlightCallId,
+    this.highlightStartTime,
+    this.audioFiles = const DeviceAudioFiles(),
   });
 
   @override
@@ -27,7 +40,7 @@ class ListenerPage extends StatefulWidget {
 }
 
 class _ListenerPageState extends State<ListenerPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, CallActionsMixin {
   List<Map<String, dynamic>> callData = [];
   bool isLoading = true;
   bool isLoadingMore = false;
@@ -36,8 +49,6 @@ class _ListenerPageState extends State<ListenerPage>
   bool loadMoreFailed = false;
   bool showFavorites = false;
   String transcriptQuery = '';
-  Set<String> transcribingCalls = {};
-  String? playingCallId;
 
   // The API has no search, so searching means paging back through history and
   // filtering here. This caps how many pages a search fetches by itself.
@@ -47,11 +58,23 @@ class _ListenerPageState extends State<ListenerPage>
   // How close to the end of the list, in pixels, to start loading older calls.
   static const _loadMoreThreshold = 800.0;
 
+  // How many older pages to load looking for the highlighted call, for a
+  // notification without a start time, or one for a call that's gone.
+  static const _revealPageLimit = 20;
+
+  // While true, older calls are loaded by the search for the highlighted
+  // call rather than by scrolling.
+  bool _revealing = false;
+
+  // Set when the user drags the list, which stops the search for the
+  // highlighted call: they've taken over.
+  bool _userScrolled = false;
+
+  final _highlightKey = GlobalKey();
+
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   late final SSEService _sseService;
-  AudioPlayer? _audioPlayer;
-  StreamSubscription<void>? _playerCompleteSubscription;
 
   String get _callsUrl {
     final talkgroupIds =
@@ -72,7 +95,8 @@ class _ListenerPageState extends State<ListenerPage>
       onReconnected: fetchLatestCalls,
     );
 
-    fetchLatestCalls();
+    _revealing = widget.highlightCallId != null;
+    fetchLatestCalls().then((_) => _revealHighlightedCall());
     _sseService.start();
   }
 
@@ -82,8 +106,7 @@ class _ListenerPageState extends State<ListenerPage>
     _sseService.stop();
     _scrollController.dispose();
     _searchController.dispose();
-    _playerCompleteSubscription?.cancel();
-    _audioPlayer?.dispose();
+    disposeCallActions();
     super.dispose();
   }
 
@@ -145,8 +168,9 @@ class _ListenerPageState extends State<ListenerPage>
     }
   }
 
-  Future<void> fetchMoreCalls() async {
-    if (isLoadingMore || callData.isEmpty) return;
+  /// Returns false if no calls were fetched.
+  Future<bool> fetchMoreCalls() async {
+    if (isLoadingMore || callData.isEmpty) return false;
 
     setState(() {
       isLoadingMore = true;
@@ -156,12 +180,13 @@ class _ListenerPageState extends State<ListenerPage>
     try {
       final lastTimestamp = callData.last['startTime'];
       final older = await _getCalls('$_callsUrl&before_ts=$lastTimestamp');
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         final previousCount = callData.length;
         callData = mergeCalls(callData, older);
         hasMoreCalls = callData.length > previousCount;
       });
+      return true;
     } catch (error) {
       print('Error fetching more calls: $error');
       if (mounted) {
@@ -169,7 +194,8 @@ class _ListenerPageState extends State<ListenerPage>
           loadMoreFailed = true;
         });
       }
-      _showMessage("Couldn't load more calls.");
+      showMessage("Couldn't load more calls.");
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -183,6 +209,7 @@ class _ListenerPageState extends State<ListenerPage>
   /// it's too short to scroll at all. After a failure, this waits for a tap.
   void _loadMoreIfNeeded() {
     if (!mounted ||
+        _revealing ||
         isLoading ||
         isLoadingMore ||
         loadFailed ||
@@ -202,9 +229,70 @@ class _ListenerPageState extends State<ListenerPage>
     fetchMoreCalls();
   }
 
+  bool _isHighlighted(Map<String, dynamic> call) {
+    final highlight = widget.highlightCallId;
+    if (highlight == null) return false;
+    final replaced = call['replacesCallIds'];
+    return call['id'] == highlight ||
+        (replaced is List && replaced.contains(highlight));
+  }
+
+  /// Loads older calls until the highlighted one is in the list, then
+  /// scrolls to it. Gives up once the list is older than the call, or after
+  /// [_revealPageLimit] pages, and stops quietly if the user scrolls.
+  Future<void> _revealHighlightedCall() async {
+    if (!_revealing) return;
+    try {
+      final startTime = widget.highlightStartTime;
+      var pages = 0;
+      while (mounted && !_userScrolled && !callData.any(_isHighlighted)) {
+        if (callData.isEmpty) return; // Nothing loaded, or the load failed.
+        final oldest = callData.last['startTime'] as int?;
+        final isPastIt =
+            startTime != null && oldest != null && oldest < startTime;
+        if (isPastIt || !hasMoreCalls || pages >= _revealPageLimit) {
+          showMessage("Couldn't find the call from that notification.");
+          return;
+        }
+        pages++;
+        if (!await fetchMoreCalls()) return;
+      }
+      if (mounted && !_userScrolled) await _scrollToHighlightedCall();
+    } finally {
+      if (mounted) setState(() => _revealing = false);
+    }
+  }
+
+  /// The list only builds the cards near the screen, so this steps down it a
+  /// screen at a time until the highlighted card is built, then brings it
+  /// into view.
+  Future<void> _scrollToHighlightedCall() async {
+    await WidgetsBinding.instance.endOfFrame;
+    for (var step = 0; step < 500 && mounted && !_userScrolled; step++) {
+      final card = _highlightKey.currentContext;
+      if (card != null) {
+        if (!card.mounted) return;
+        await Scrollable.ensureVisible(
+          card,
+          alignment: 0.2,
+          duration: Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+        return;
+      }
+      if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (position.pixels >= position.maxScrollExtent) return;
+      _scrollController.jumpTo(math.min(
+          position.pixels + position.viewportDimension,
+          position.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
   Future<void> _refreshCalls() async {
     final succeeded = await fetchLatestCalls();
-    if (!succeeded) _showMessage("Couldn't refresh calls.");
+    if (!succeeded) showMessage("Couldn't refresh calls.");
   }
 
   void _handleStreamEvent(Map<String, dynamic> event) {
@@ -228,156 +316,39 @@ class _ListenerPageState extends State<ListenerPage>
     }
   }
 
-  Future<void> requestTranscription(String callId) async {
-    setState(() {
-      transcribingCalls.add(callId);
-    });
+  @override
+  String get callSystemId => widget.currentSystem;
 
-    try {
-      final response = await http
-          .post(
-            Uri.parse(
-                'https://clearcutradio.app/api/v1/calls/transcribe?id=$callId'),
-          )
-          .timeout(transcribeTimeout);
+  @override
+  AudioFiles get callAudioFiles => widget.audioFiles;
 
-      if (response.statusCode != 200) {
-        throw http.ClientException(
-            'Transcribe returned ${response.statusCode}');
-      }
-      // The transcript normally arrives over the stream, but pick it up here
-      // in case the stream was reconnecting when it was sent.
-      await fetchLatestCalls();
-    } catch (error) {
-      print('Error requesting transcription: $error');
-      _showMessage("Couldn't transcribe that call.");
-    } finally {
-      if (mounted) {
-        setState(() {
-          transcribingCalls.remove(callId);
-        });
-      }
-    }
-  }
-
-  AudioPlayer _ensureAudioPlayer() {
-    var player = _audioPlayer;
-    if (player == null) {
-      player = _audioPlayer = AudioPlayer();
-      _playerCompleteSubscription = player.onPlayerComplete.listen((_) {
-        if (mounted) {
-          setState(() {
-            playingCallId = null;
-          });
-        }
-      });
-    }
-    return player;
-  }
-
-  /// Plays a call, or stops it if it's the one already playing. Tapping a
-  /// different call switches straight to it.
-  Future<void> togglePlayback(Map<String, dynamic> call) async {
-    final callId = call['id'] as String?;
-    final audioFile = call['audioFile'] as String?;
-    if (callId == null || audioFile == null) return;
-
-    final player = _ensureAudioPlayer();
-    final isStopping = playingCallId == callId;
-
-    setState(() {
-      playingCallId = isStopping ? null : callId;
-    });
-
-    try {
-      if (isStopping) {
-        await player.stop();
-      } else {
-        await player.play(UrlSource(audioUrlFor(audioFile)));
-      }
-    } catch (error) {
-      print('Error playing/stopping audio: $error');
-      if (mounted && playingCallId == callId) {
-        setState(() {
-          playingCallId = null;
-        });
-      }
-      _showMessage("Couldn't play that call.");
-    }
-  }
-
-  void _showMessage(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+  @override
+  Future<void> onTranscribed(String callId) async {
+    await fetchLatestCalls();
   }
 
   Widget _buildCallCard(Map<String, dynamic> call) {
-    final transcriptText = call['transcript'] as String;
-    final callId = call['id'] as String?;
-    final isTranscribing = transcribingCalls.contains(callId);
-
     final talkgroupName = widget.selectedTalkgroups.firstWhere(
       (tg) => tg['id'] == call['talkgroup'],
       orElse: () => {'name': 'Unknown Talkgroup'},
     )['name'];
+    final isHighlighted = _isHighlighted(call);
+    final callId = call['id'] as String?;
 
-    final startTime = call['startTime'] as int?;
-    final duration = formatDuration(startTime, call['endTime'] as int?);
-    final details = [
-      if (startTime != null) formatTimestamp(startTime),
-      if (duration.isNotEmpty) duration,
-    ].join(' | ');
-
-    final highlight = widget.highlightCallId;
-    final replaced = call['replacesCallIds'];
-    final isHighlighted = highlight != null &&
-        (callId == highlight ||
-            (replaced is List && replaced.contains(highlight)));
-
-    return Card(
-      key: isHighlighted ? ValueKey('highlighted-call') : null,
-      margin: EdgeInsets.symmetric(vertical: 8),
-      shape: isHighlighted
-          ? RoundedRectangleBorder(
-              side: BorderSide(
-                  color: Theme.of(context).colorScheme.primary, width: 2),
-              borderRadius: BorderRadius.circular(12),
-            )
-          : null,
-      child: ListTile(
-        title: Text(
-          talkgroupName,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            transcriptText.isNotEmpty
-                ? Text(transcriptText, style: TextStyle(fontSize: 14))
-                : TextButton(
-                    onPressed: callId != null && !isTranscribing
-                        ? () => requestTranscription(callId)
-                        : null, // Disable while transcribing
-                    child: Text(
-                        isTranscribing ? 'Transcribing...' : 'Transcribe Call'),
-                  ),
-            SizedBox(height: 10),
-            Text(
-              details,
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
-        ),
-        trailing: IconButton(
-          icon: Icon(playingCallId != null && playingCallId == callId
-              ? Icons.stop
-              : Icons.play_arrow),
-          onPressed: () => togglePlayback(call),
-        ),
-      ),
+    final card = CallCard(
+      call: call,
+      talkgroupName: talkgroupName,
+      highlighted: isHighlighted,
+      isPlaying: callId != null && playingCallId == callId,
+      isTranscribing: callId != null && transcribingCalls.contains(callId),
+      onPlay: () => togglePlayback(call),
+      onTranscribe: () {
+        if (callId != null) transcribeCall(callId);
+      },
+      onLongPress: () => showCallActions(call),
     );
+    // Found by the scroll to the call a notification was about.
+    return isHighlighted ? KeyedSubtree(key: _highlightKey, child: card) : card;
   }
 
   Widget _buildListFooter() {
@@ -389,6 +360,10 @@ class _ListenerPageState extends State<ListenerPage>
         dimension: 24,
         child: CircularProgressIndicator(strokeWidth: 2),
       );
+      if (_revealing) {
+        button = Text('Finding the call from your notification...',
+            textAlign: TextAlign.center);
+      }
     } else if (callData.isEmpty) {
       status = Text('No calls found.');
     } else if (!hasMoreCalls) {
@@ -461,7 +436,7 @@ class _ListenerPageState extends State<ListenerPage>
             (call['transcript'] as String).toLowerCase().contains(query))
         .toList();
 
-    return RefreshIndicator(
+    final list = RefreshIndicator(
       onRefresh: _refreshCalls,
       child: ListView.builder(
         controller: _scrollController,
@@ -473,6 +448,15 @@ class _ListenerPageState extends State<ListenerPage>
               : _buildCallCard(visibleCalls[index]);
         },
       ),
+    );
+    // A drag means the user has taken over from the search for the call a
+    // notification was about.
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (notification) {
+        if (notification.dragDetails != null) _userScrolled = true;
+        return false;
+      },
+      child: list,
     );
   }
 
@@ -539,7 +523,7 @@ class _ListenerPageState extends State<ListenerPage>
                             context.read<MyAppState>().addFavorite(
                                 widget.currentSystem,
                                 widget.selectedTalkgroups);
-                            _showMessage('Added to favorites!');
+                            showMessage('Added to favorites!');
                           },
                           child: Text('Add to Favorites'),
                         ),

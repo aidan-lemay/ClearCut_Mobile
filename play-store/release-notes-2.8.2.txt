@@ -1,0 +1,7 @@
+<en-US>
+* Advanced Search finds historical calls by system, talkgroup, date and time.
+* Play calls and long-press results for the same actions as the live stream.
+* Sort results newest or oldest first, and collapse the search controls.
+* Pick rule talkgroups from favorites, from any system.
+* The back button now asks before closing the app.
+</en-US>
