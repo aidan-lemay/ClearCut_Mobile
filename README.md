@@ -2,6 +2,8 @@
 
 An Android app for listening to radio systems on [Clearcut](https://clearcutradio.app): live calls, transcripts, favorites, and optional push notifications for the calls you care about.
 
+A lightweight browser companion with the same core features, local or account favorites, and import/export lives in [companion](companion/README.md).
+
 Feature requests and bugs are tracked in [GitHub issues](https://github.com/aidan-lemay/ClearCut_Mobile/issues).
 
 - [Using the app](#using-the-app)
@@ -10,6 +12,7 @@ Feature requests and bugs are tracked in [GitHub issues](https://github.com/aida
 - [Building and developing locally](#building-and-developing-locally)
 - [Releasing a build](#releasing-a-build)
 - [Running a notification relay](relay/README.md)
+- [Running the web companion](companion/README.md)
 
 ## Using the app
 
@@ -27,7 +30,7 @@ Updates install over the top and keep your data, as long as they're signed with 
 
 - **Systems** lists the radio systems on Clearcut. Pick one to see its talkgroups.
 - **Talkgroups** can be searched by name, description or ID. **Show only transcribed talkgroups** hides those without transcripts. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
-- **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Search Calls** searches the transcripts, looking back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
+- **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Auto-play new calls** plays each call as it arrives. **Search Calls** searches the transcripts, looking back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
 - **Long press a call** for more:
   - **Copy Audio Link** copies a link to the call's audio, to paste into a message or a browser.
   - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.

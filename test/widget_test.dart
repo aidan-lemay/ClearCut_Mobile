@@ -1931,6 +1931,34 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('auto-play is off by default and plays new calls when on',
+          (tester) async {
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+
+          // A live call while the switch is off stays paused.
+          api.send({'upload': call('b', 20)});
+          await tester.pump();
+          await tester.pump();
+          expect(find.byTooltip('Stop call'), findsNothing);
+
+          await tester.tap(find.byType(Switch));
+          await tester.pump();
+          expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+
+          // The next live call starts playing without a tap.
+          api.send({'upload': call('c', 30)});
+          await tester.pump();
+          await tester.pump();
+          expect(find.byTooltip('Stop call'), findsOneWidget);
+
+          await leave(tester);
+        }, () => api.client);
+      });
+
       testWidgets('refreshing does not open a second stream or duplicate calls',
           (tester) async {
         final api = FakeApi()
