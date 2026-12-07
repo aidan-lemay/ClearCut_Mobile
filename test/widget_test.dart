@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/advancedsearch_page.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
 import 'package:clearcut_mobile/pages/info_page.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
@@ -56,6 +57,8 @@ class FakeApi {
   List<Map<String, dynamic>> latestCalls = [];
   // Handed out one per before_ts request, then empty: the end of history.
   List<List<Map<String, dynamic>>> olderPages = [];
+  // Handed out one per after_ts request (the advanced search), then empty.
+  List<List<Map<String, dynamic>>> rangePages = [];
   bool failCalls = false;
   bool failOlderCalls = false;
   bool audioMissing = false;
@@ -131,9 +134,12 @@ class FakeApi {
       body = talkgroupsBySystem[system] ?? talkgroups;
     } else if (path.endsWith('/calls')) {
       calls.add(request as http.Request);
-      final isOlderPage = request.url.queryParameters.containsKey('before_ts');
+      final params = request.url.queryParameters;
+      final isOlderPage = params.containsKey('before_ts');
       if (failCalls || (failOlderCalls && isOlderPage)) status = 500;
-      if (isOlderPage) {
+      if (params.containsKey('after_ts')) {
+        body = rangePages.isEmpty ? [] : rangePages.removeAt(0);
+      } else if (isOlderPage) {
         body = olderPages.isEmpty ? [] : olderPages.removeAt(0);
       } else {
         body = latestCalls;
@@ -2367,6 +2373,129 @@ void main() {
           await leave(tester);
         }, () => api.client);
       });
+    });
+  });
+
+  group('advanced search', () {
+    Future<void> pumpSearch(WidgetTester tester) async {
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => MyAppState(),
+        child: MaterialApp(home: Scaffold(body: AdvancedSearch())),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseDispatch(WidgetTester tester) async {
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test System').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dispatch'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(SizedBox());
+      await tester.pump(Duration(seconds: 1));
+    }
+
+    test('picked dates cover the end day, and a reversed range is rejected',
+        () {
+      final day = DateTime(2026, 11, 1);
+      final range = searchRange(day, day, DateTime(2026, 11, 5));
+      expect(range.start, day.millisecondsSinceEpoch ~/ 1000);
+      expect(range.end, DateTime(2026, 11, 2).millisecondsSinceEpoch ~/ 1000);
+
+      final endOnly = searchRange(null, day, DateTime(2026, 11, 5));
+      expect(endOnly.start,
+          DateTime(2026, 10, 31).millisecondsSinceEpoch ~/ 1000);
+      expect(endOnly.end, DateTime(2026, 11, 2).millisecondsSinceEpoch ~/ 1000);
+
+      expect(
+          () => searchRange(DateTime(2026, 11, 2), day, DateTime(2026, 11, 5)),
+          throwsArgumentError);
+    });
+
+    testWidgets('shows transcript text and pages through the range',
+        (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [call('b', now - 120, transcript: 'smoke visible')],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('fire on main'), findsOneWidget);
+        expect(find.text('smoke visible'), findsOneWidget);
+        expect(find.textContaining('{text:'), findsNothing);
+
+        final requests = api.calls
+            .where((r) => r.url.queryParameters.containsKey('after_ts'))
+            .toList();
+        expect(requests, hasLength(3));
+        final first = requests.first.url.queryParameters;
+        expect(first['system'], 'sys');
+        expect(first['talkgroup'], '1');
+        expect(int.parse(first['before_ts']!),
+            greaterThan(int.parse(first['after_ts']!)));
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a keyword filters the results', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('a', now - 60, transcript: {'text': 'engine 12 responding'}),
+            call('b', now - 120, transcript: {'text': 'nothing here'}),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.enterText(find.byType(TextField).last, 'engine');
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('engine 12 responding'), findsOneWidget);
+        expect(find.text('nothing here'), findsNothing);
+        expect(find.textContaining('1 call matching "engine"'), findsOneWidget);
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a keyword does not match other transcript fields',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('a', now - 60, transcript: {
+              'text': 'engine 12 responding',
+              'audioFile': 'audio/a.m4a',
+            }),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.enterText(find.byType(TextField).last, 'm4a');
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('No calls match'), findsOneWidget);
+        expect(find.textContaining('engine 12'), findsNothing);
+        await leave(tester);
+      }, () => api.client);
     });
   });
 }
