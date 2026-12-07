@@ -1,20 +1,19 @@
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
+import 'package:clearcut_mobile/services/start_page.dart';
+import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:collection/collection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
-
-const apiTimeout = Duration(seconds: 15);
-
-// A transcribe request may not return until the server has finished the work.
-const transcribeTimeout = Duration(seconds: 90);
 
 /* Clearcut API Paths:
 Audio: https://audio.clearcutradio.app/audio/[SYSTEM NAME]/[TGID]/[FILE NAME]
@@ -39,10 +38,10 @@ Future<void> main() async {
   } catch (error) {
     print('Error setting up notifications: $error');
   }
-  runApp(MyApp(push: push));
-
-  // Opened by tapping a notification while the app wasn't running.
+  // Opened by tapping a notification while the app wasn't running. That call
+  // is shown instead of the start page.
   final target = await launchAlertTarget().catchError((_) => null);
+  runApp(MyApp(push: push, openStartPage: target == null));
   if (target != null) {
     WidgetsBinding.instance
         .addPostFrameCallback((_) => openAlertTarget(target));
@@ -59,6 +58,7 @@ void openAlertTarget(AlertTarget target) {
       ],
       currentSystem: target.systemId,
       highlightCallId: target.callId,
+      highlightStartTime: target.startTime,
     ),
   ));
 }
@@ -66,7 +66,13 @@ void openAlertTarget(AlertTarget target) {
 class MyApp extends StatelessWidget {
   final PushService push;
 
-  const MyApp({super.key, this.push = const NoPushService()});
+  /// Whether to open the start page chosen in Settings, on top of Systems.
+  final bool openStartPage;
+
+  const MyApp(
+      {super.key,
+      this.push = const NoPushService(),
+      this.openStartPage = true});
 
   @override
   Widget build(BuildContext context) {
@@ -90,7 +96,35 @@ class MyApp extends StatelessWidget {
           ),
           textTheme: ThemeData.dark().textTheme,
         ),
-        home: MySystemsPage(),
+        home: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) async {
+            if (didPop) return;
+            final context = navigatorKey.currentContext;
+            if (context == null) return;
+            final exit = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text('Exit app?'),
+                content: Text('Are you sure you want to exit?'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: Text('Exit'),
+                  ),
+                ],
+              ),
+            );
+            if (exit == true) {
+              SystemNavigator.pop();
+            }
+          },
+          child: MySystemsPage(openStartPage: openStartPage),
+        ),
       ),
     );
   }
@@ -121,6 +155,26 @@ class MyAppState extends ChangeNotifier {
     loadFavorites();
     loadHiddenSystems();
     notifications.load();
+    // Corrections made offline, or while the relay was busy, go now.
+    TranscriptCorrections.sendPending().catchError((Object error) {
+      print('Error sending corrections: $error');
+      return <String, SendOutcome>{};
+    });
+    startPageLoaded = StartPage.load().then((loaded) {
+      startPage = loaded;
+      notifyListeners();
+    });
+  }
+
+  /// The page the app opens on. [startPageLoaded] completes once it's been
+  /// read from storage.
+  StartPage startPage = StartPage.systems;
+  late final Future<void> startPageLoaded;
+
+  void setStartPage(StartPage page) {
+    startPage = page;
+    page.save();
+    notifyListeners();
   }
 
   @override

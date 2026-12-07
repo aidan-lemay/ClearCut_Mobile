@@ -28,7 +28,12 @@ Updates install over the top and keep your data, as long as they're signed with 
 - **Systems** lists the radio systems on Clearcut. Pick one to see its talkgroups.
 - **Talkgroups** can be searched by name, description or ID. **Show only transcribed talkgroups** hides those without transcripts. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
 - **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Search Calls** searches the transcripts, looking back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
+- **Long press a call** for more:
+  - **Copy Audio Link** copies a link to the call's audio, to paste into a message or a browser.
+  - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.
+  - **Correct Transcript** lets you fix a transcript's mistakes, or write one for a call that hasn't been transcribed. Corrections are sent to Clearcut Mobile's server to make transcripts more accurate, along with a random ID for this install of the app and your IP address, which are used to stop spam. No account or access key is needed. If you're offline, the correction is kept and sent later.
 - **Favorites** saves a talkgroup, or a group of talkgroups, from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Drag the handles to reorder them, or delete them with the bin icon.
+- **Settings > Start Page** picks where the app opens: the Systems list, your Favorites, one system's talkgroups, or straight into listening to a favorite or talkgroups you choose. Back from the start page goes to Systems. Opening the app from a notification still goes to that notification's call.
 
 ### Hidden systems
 
@@ -39,17 +44,20 @@ Some Clearcut systems aren't in the public list. If you know a system's ID, add 
 **Settings > Backup** saves to and loads from files you choose, such as in Downloads or a cloud drive:
 
 - **Export Favorites / Import Favorites:** your favorites, in order.
-- **Export Settings / Import Settings:** hidden systems, the notification server address, and alert rules. Your access key is never included, so a settings file is safe to keep in a cloud drive.
+- **Export Settings / Import Settings:** hidden systems, your start page, and your notification server and access key. Importing a settings file with a key connects that phone to the relay. **The file contains your access key, so keep it private:** anyone with it can use the relay as you. Alert rules aren't included; they have their own export.
+- **Export Alert Rules / Import Alert Rules:** just your alert rules, for sharing them with someone else or copying them to another phone. The file has no access key, so it's safe to share. Importing it doesn't change your notification server or anything else.
 
-When importing into an app that already has favorites or settings, you choose whether to replace them or add the new ones after them. Items you already have aren't duplicated.
+When importing into an app that already has favorites or settings, you choose whether to replace them or add the new ones after them. Items you already have aren't duplicated. Adding settings keeps your current start page if you've chosen one, and keeps a phone that's already connected to a relay as it is.
+
+Settings files from earlier versions of the app have alert rules and no access key. They still import, rules included.
 
 ### Moving to a new phone or reinstalling
 
 Android's automatic backup and phone-to-phone transfer are turned off for this app, because they would copy your access key and a device ID that must be unique to each phone. To move your setup:
 
-1. On the old phone, use **Export Favorites** and **Export Settings**.
-2. On the new phone, install the app and use **Import Favorites** and **Import Settings**.
-3. If you use notifications, enter your access key in **Settings > Notifications** and select **Connect**. On the old phone, select **Unsubscribe** if you still have it.
+1. On the old phone, use **Export Favorites**, **Export Settings** and **Export Alert Rules**.
+2. On the new phone, install the app and use **Import Favorites**, **Import Settings** and **Import Alert Rules**. Importing settings connects the new phone for notifications, using the access key in the file.
+3. On the old phone, select **Unsubscribe** in **Settings > Notifications** if you still have it.
 
 Do the same if you ever need to uninstall the app, for example to install a build signed with a different key.
 
@@ -103,10 +111,12 @@ Tapping a notification opens that talkgroup with the call outlined. Nothing play
 
 ## Privacy and security
 
-- **No accounts or analytics.** The app talks to Clearcut directly for systems, calls and audio, and to the relay only if you set up notifications.
+- **No accounts or analytics.** The app talks to Clearcut directly for systems, calls and audio. It talks to a relay only if you set up notifications or submit a transcript correction.
+- **Transcript corrections** go to `relay.k5doc.tech`, with the call they're for, a random install ID the app makes, and your IP address, which the relay uses to limit spam. The install ID isn't linked to your notification access key or device ID.
 - **What the relay keeps:** your phone's push token, your alert rules, whether you're paused, and when you last got a notification. Nothing else about you or your phone. Its operator can see these, and which key your phone uses.
 - **What Google sees:** notifications travel through Firebase Cloud Messaging, so Google handles their content: the talkgroup name and transcript text.
-- **Your access key** is stored only in the app's private storage, isn't included in backups, and is sent only to the relay you entered.
+- **Your access key** is stored in the app's private storage and sent only to the relay you entered. It's also in settings backups you export, so keep those files private. Favorites and alert rule backups don't include it.
+- **The full privacy policy** is in [PRIVACY.md](PRIVACY.md), and in the app under **Info > Privacy Policy**.
 - **Files you import** are checked before use, and system IDs in them are limited to plain characters, since they end up in web addresses.
 
 ## Building and developing locally
@@ -205,6 +215,18 @@ Android only installs an update signed with the same key as the installed app; o
    ```
 
 Release builds then use that key. Without `key.properties`, they're signed with your machine's debug key, which is fine for testing but differs from machine to machine. Both files are kept out of git. Keep a backup of the keystore and its password: if it's lost, existing installs can't be updated, and everyone has to uninstall and reinstall, losing their settings unless they export them first.
+
+### Dev builds next to the Play version
+
+A dev build has its own package name, `com.aidanlemay.clearcut_mobile.dev`, and shows as **Clearcut Dev**, so it installs alongside the Play version instead of replacing it:
+
+```sh
+flutter build apk --release -P dev=true
+```
+
+It has its own settings, favorites and transcript-correction install ID, separate from the Play version's. Its version name ends in `-dev`. It's written to the same `app-release.apk` as a normal build, so rename it or build it last.
+
+Push only works in a dev build once Firebase knows the dev package: in the Firebase console, add an Android app for `com.aidanlemay.clearcut_mobile.dev` to the same project, download `google-services.json` again (it then lists both apps), and replace `android/app/google-services.json`. Until then the build warns and leaves push out. The relay needs no change, though the dev build registers as a separate device, so its alert rules are set up separately.
 
 ### 7. Turn on push notifications (optional)
 

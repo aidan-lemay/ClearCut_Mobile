@@ -3,7 +3,7 @@ description: A native Android companion to https://clearcutradio.app/
 
 publish_to: 'none'
 
-version: 2.7.0
+version: 2.8.2+4
 
 environment:
   sdk: ^3.1.1
@@ -24,6 +24,7 @@ dependencies:
   flutter_local_notifications: 22.3.3
   clearcut_core:
     path: packages/clearcut_core
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:

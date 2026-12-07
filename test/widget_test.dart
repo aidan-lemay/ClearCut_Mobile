@@ -2,20 +2,26 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/advancedsearch_page.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
 import 'package:clearcut_mobile/pages/info_page.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/notification_settings.dart';
 import 'package:clearcut_mobile/pages/settings_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:clearcut_mobile/services/backup.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/call_utils.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
+import 'package:clearcut_mobile/services/start_page.dart';
 import 'package:clearcut_mobile/services/sse_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -52,8 +58,14 @@ class FakeApi {
   List<Map<String, dynamic>> latestCalls = [];
   // Handed out one per before_ts request, then empty: the end of history.
   List<List<Map<String, dynamic>>> olderPages = [];
+  // Handed out one per after_ts request (the advanced search), then empty.
+  List<List<Map<String, dynamic>>> rangePages = [];
   bool failCalls = false;
   bool failOlderCalls = false;
+  bool audioMissing = false;
+  final correctionRequests = <http.Request>[];
+  int correctionStatus = 200;
+  String correctionError = 'Too many corrections. Try again later.';
   final streams = <StreamController<List<int>>>[];
 
   // A relay at relay.test.
@@ -73,6 +85,21 @@ class FakeApi {
 
   late final client = MockClient.streaming((request, _) async {
     final path = request.url.path;
+    if (request.url.host == 'audio.clearcutradio.app') {
+      return http.StreamedResponse(
+          Stream.value(audioMissing ? <int>[] : [1, 2, 3]),
+          audioMissing ? 404 : 200);
+    }
+    if (request.url.host == 'relay.test' && path == '/v1/corrections') {
+      if (relayDown) throw http.ClientException('Connection refused');
+      final sent = request as http.Request;
+      correctionRequests.add(sent);
+      final body = correctionStatus == 200
+          ? {'ok': true, 'id': 'c${correctionRequests.length}'}
+          : {'error': correctionError};
+      return http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(body))), correctionStatus);
+    }
     if (request.url.host == 'relay.test') {
       if (relayDown) throw http.ClientException('Connection refused');
       relayRequests.add(request as http.Request);
@@ -108,9 +135,12 @@ class FakeApi {
       body = talkgroupsBySystem[system] ?? talkgroups;
     } else if (path.endsWith('/calls')) {
       calls.add(request as http.Request);
-      final isOlderPage = request.url.queryParameters.containsKey('before_ts');
+      final params = request.url.queryParameters;
+      final isOlderPage = params.containsKey('before_ts');
       if (failCalls || (failOlderCalls && isOlderPage)) status = 500;
-      if (isOlderPage) {
+      if (params.containsKey('after_ts')) {
+        body = rangePages.isEmpty ? [] : rangePages.removeAt(0);
+      } else if (isOlderPage) {
         body = olderPages.isEmpty ? [] : olderPages.removeAt(0);
       } else {
         body = latestCalls;
@@ -133,6 +163,18 @@ class FakeBackupFiles implements BackupFiles {
 
   @override
   Future<String?> open() async => toOpen;
+}
+
+class FakeAudioFiles implements AudioFiles {
+  final saved = <String, List<int>>{};
+  final types = <String, String>{};
+
+  @override
+  Future<bool> save(String fileName, Uint8List bytes, String mimeType) async {
+    saved[fileName] = bytes;
+    types[fileName] = mimeType;
+    return true;
+  }
 }
 
 class FakePush implements PushService {
@@ -249,6 +291,160 @@ void main() {
                 ]
               })),
           refusedWith('damaged'));
+    });
+  });
+
+  group('alert rules backup', () {
+    test('rules round trip on their own, and other files say where to go',
+        () {
+      final parsed = parseAlertRulesBackup(exportAlertRules([alertRule()]));
+      expect(parsed.single.name, 'Fires');
+      expect(parsed.single.keywords, ['fire']);
+
+      Matcher refusedWith(String text) => throwsA(isA<BackupException>()
+          .having((e) => e.message, 'message', contains(text)));
+      expect(() => parseAlertRulesBackup(exportSettings(hiddenSystems: [])),
+          refusedWith('Use Import Settings'));
+      expect(() => parseSettingsBackup(exportAlertRules([])),
+          refusedWith('Use Import Alert Rules'));
+      expect(() => parseFavoritesBackup(exportAlertRules([])),
+          refusedWith('Use Import Alert Rules'));
+
+      final damaged = jsonDecode(exportAlertRules([alertRule()]));
+      damaged['rules'][0]['systemId'] = '../x';
+      expect(() => parseAlertRulesBackup(jsonEncode(damaged)),
+          refusedWith('damaged'));
+    });
+  });
+
+  group('start page', () {
+    test('survives a restart', () async {
+      await StartPage.talkgroups('sys', 'Test System',
+          [talkgroup(1, 'Dispatch'), talkgroup(2, 'Fire')]).save();
+      final loaded = await StartPage.load();
+      expect(loaded.kind, StartPageKind.talkgroups);
+      expect(loaded.talkgroups.map((tg) => tg['id']), [1, 2]);
+      expect(loaded.description, 'Dispatch, Fire (Test System)');
+
+      final system =
+          StartPage.fromJson(StartPage.system('sys', 'Test System').toJson());
+      expect(system.kind, StartPageKind.system);
+      expect(system.description, 'Test System');
+    });
+
+    test('a damaged setting opens on Systems', () {
+      for (final bad in [
+        null,
+        'favorites',
+        {'kind': 'nope'},
+        {'kind': 'system', 'systemId': 'a/b'},
+        {'kind': 'talkgroups', 'systemId': 'sys', 'talkgroups': []},
+        {
+          'kind': 'talkgroups',
+          'systemId': 'sys',
+          'talkgroups': [
+            {'id': 'one'}
+          ]
+        },
+      ]) {
+        expect(StartPage.fromJson(bad).kind, StartPageKind.systems,
+            reason: '$bad');
+      }
+    });
+  });
+
+  group('call actions', () {
+    test('downloaded audio keeps its file name and gets a matching type', () {
+      expect(audioFileName('audio/sys/1/123-4.m4a'), '123-4.m4a');
+      expect(audioMimeType('123-4.m4a'), 'audio/mp4');
+      expect(audioMimeType('x.MP3'), 'audio/mpeg');
+      expect(audioMimeType('noextension'), 'application/octet-stream');
+    });
+
+    test('a second correction to a call replaces the first', () async {
+      TranscriptCorrection fix(String id, String text) => TranscriptCorrection(
+            callId: id,
+            systemId: 'sys',
+            talkgroupId: 1,
+            audioFile: 'audio/sys/1/$id.m4a',
+            original: 'old',
+            corrected: text,
+          );
+      await TranscriptCorrections.add(fix('a', 'first'));
+      await TranscriptCorrections.add(fix('b', 'other'));
+      await TranscriptCorrections.add(fix('a', 'second'));
+      final pending = await TranscriptCorrections.pending();
+      expect(pending.map((c) => '${c.callId}:${c.corrected}'),
+          ['b:other', 'a:second']);
+      expect(pending.last.original, 'old');
+      expect(pending.last.talkgroupId, 1);
+    });
+
+    group('sending', () {
+      setUp(() => TranscriptCorrections.url = 'https://relay.test/v1/corrections');
+      tearDown(() => TranscriptCorrections.url = correctionsUrl);
+
+      TranscriptCorrection fix(String id) => TranscriptCorrection(
+            callId: id,
+            systemId: 'sys',
+            talkgroupId: 1,
+            audioFile: 'audio/sys/1/$id.m4a',
+            original: 'old',
+            corrected: 'new $id',
+          );
+
+      test('waits while offline or limited, then goes in order', () async {
+        final api = FakeApi()..relayDown = true;
+        await http.runWithClient(() async {
+          expect((await TranscriptCorrections.submit(fix('a'))).isQueued,
+              isTrue);
+          api
+            ..relayDown = false
+            ..correctionStatus = 429;
+          expect((await TranscriptCorrections.submit(fix('b'))).isQueued,
+              isTrue);
+          // Stopped at the first one, so the second wasn't tried.
+          expect(api.correctionRequests, hasLength(1));
+          expect(await TranscriptCorrections.pending(), hasLength(2));
+
+          api.correctionStatus = 200;
+          await TranscriptCorrections.sendPending();
+          expect(await TranscriptCorrections.pending(), isEmpty);
+          expect(
+              api.correctionRequests
+                  .skip(1)
+                  .map((r) => jsonDecode(r.body)['callId']),
+              ['a', 'b']);
+          // The same install ID every time.
+          expect(
+              api.correctionRequests
+                  .map((r) => jsonDecode(r.body)['installId'])
+                  .toSet(),
+              hasLength(1));
+        }, () => api.client);
+      });
+
+      test('one the relay refuses is dropped with its reason', () async {
+        final api = FakeApi()
+          ..correctionStatus = 400
+          ..correctionError = "Corrections can't contain links.";
+        await http.runWithClient(() async {
+          final outcome = await TranscriptCorrections.submit(fix('a'));
+          expect(outcome.rejection, "Corrections can't contain links.");
+          expect(await TranscriptCorrections.pending(), isEmpty);
+        }, () => api.client);
+      });
+
+      test('nothing is sent until there is somewhere to send it', () async {
+        TranscriptCorrections.url = '';
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          expect((await TranscriptCorrections.submit(fix('a'))).isQueued,
+              isTrue);
+          expect(api.correctionRequests, isEmpty);
+          expect(await TranscriptCorrections.pending(), hasLength(1));
+        }, () => api.client);
+      });
     });
   });
 
@@ -536,6 +732,30 @@ void main() {
         'mailto:$feedbackEmail?subject=Clearcut%20Mobile%20Feedback%20Request');
   });
 
+  testWidgets('the Info page links to the privacy policy', (tester) async {
+    expect(privacyPolicyUri.toString(),
+        'https://github.com/aidan-lemay/ClearCut_Mobile/blob/main/PRIVACY.md');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
+    expect(find.widgetWithText(TextButton, 'Privacy Policy'), findsOneWidget);
+  });
+
+  testWidgets('the Info page shows the installed version', (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Clearcut Mobile',
+      packageName: 'com.aidanlemay.clearcut_mobile',
+      version: '2.8.1',
+      buildNumber: '3',
+      buildSignature: '',
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
+    await tester.pumpAndSettle();
+    expect(find.text('Version 2.8.1+3'), findsOneWidget);
+    expect(find.text("What's new"), findsOneWidget);
+    expect(find.textContaining('Advanced Search finds'), findsOneWidget);
+    expect(find.textContaining('Pressing the Android back button'),
+        findsOneWidget);
+  });
+
   group('notifications', () {
     test('relay addresses default to HTTPS and keep a given port and path',
         () {
@@ -589,6 +809,15 @@ void main() {
       }))!;
       expect((target.systemId, target.talkgroupId, target.callId),
           ('sys', 7, 'c1'));
+      expect(target.startTime, isNull);
+      expect(
+          AlertTarget.fromPayload(jsonEncode({
+            'systemId': 'sys',
+            'talkgroupId': '7',
+            'startTime': '1234',
+          }))!
+              .startTime,
+          1234);
       expect(AlertTarget.fromPayload('nope'), isNull);
       expect(AlertTarget.fromPayload(jsonEncode({'systemId': 'sys'})), isNull);
     });
@@ -795,7 +1024,7 @@ void main() {
           isFalse);
     });
 
-    test('settings backups carry the server and rules but never the key',
+    test('settings backups carry the relay and key, and connect a new phone',
         () async {
       final api = FakeApi();
       await http.runWithClient(() async {
@@ -805,18 +1034,92 @@ void main() {
         await controller.saveRule(alertRule());
 
         final file = exportSettings(
-            hiddenSystems: [], notifications: controller.toBackupJson());
-        expect(file, isNot(contains('good-key')));
+          hiddenSystems: [],
+          notifications: controller.toBackupJson(),
+          startPage: StartPage.favorites,
+        );
+        expect(file, contains('good-key'));
+        // Rules have their own backup now.
+        expect(file, isNot(contains('Fires')));
 
+        final backup = parseSettingsBackup(file);
+        expect(backup.startPage!.kind, StartPageKind.favorites);
+
+        // A new phone with its own rule: replacing settings connects it and
+        // leaves the rule alone.
+        SharedPreferences.setMockInitialValues({});
         final fresh = NotificationController(FakePush());
-        final backup = parseSettingsBackup(file).notifications;
-        expect(await fresh.importBackup(backup, replace: false), 1);
+        await fresh.load();
+        await fresh.saveRule(alertRule(name: 'Mine'));
+        expect(await fresh.importBackup(backup.notifications, replace: true),
+            0);
+        expect(
+            await fresh.importConnection(backup.notifications, replace: true),
+            isNull);
+        expect(fresh.subscribed, isTrue);
         expect(fresh.address, 'relay.test');
         expect(fresh.port, 8443);
-        expect(fresh.key, isEmpty);
-        expect(fresh.rules.single.keywords, ['fire']);
-        // The same rule isn't added twice.
-        expect(await fresh.importBackup(backup, replace: false), 0);
+        expect(fresh.key, 'good-key');
+        expect(fresh.rules.single.name, 'Mine');
+        expect(api.relayPuts.last['rules'].single['name'], 'Mine');
+      }, () => api.client);
+    });
+
+    test('a connected phone keeps its relay when settings are added', () async {
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        final phone = NotificationController(FakePush());
+        await phone.load();
+        await phone.connect('relay.test', null, 'good-key');
+
+        final other = NotificationBackup(
+            address: 'other.test', port: null, key: 'other-key');
+        await phone.importBackup(other, replace: false);
+        expect(await phone.importConnection(other, replace: false), isNull);
+        expect(phone.address, 'relay.test');
+        expect(phone.key, 'good-key');
+        expect(phone.subscribed, isTrue);
+      }, () => api.client);
+    });
+
+    test('a key that can\'t connect is still filled in to try again',
+        () async {
+      final api = FakeApi()..relayDown = true;
+      await http.runWithClient(() async {
+        final phone = NotificationController(FakePush());
+        await phone.load();
+        final error = await phone.importConnection(
+            NotificationBackup(address: 'relay.test', key: 'good-key'),
+            replace: false);
+        expect(error, contains("Couldn't reach"));
+        expect(phone.subscribed, isFalse);
+        expect(phone.address, 'relay.test');
+        expect(phone.key, 'good-key');
+      }, () => api.client);
+    });
+
+    test('older settings backups still bring their rules', () async {
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        // As exported before keys and start pages were included.
+        final old = exportSettings(hiddenSystems: [], notifications: {
+          'address': 'relay.test',
+          'port': null,
+          'rules': [alertRule().toJson()],
+        });
+        final backup = parseSettingsBackup(old);
+        expect(backup.startPage, isNull);
+        expect(backup.notifications.key, isEmpty);
+
+        final phone = NotificationController(FakePush());
+        await phone.load();
+        expect(await phone.importBackup(backup.notifications, replace: false),
+            1);
+        expect(phone.address, 'relay.test');
+        expect(
+            await phone.importConnection(backup.notifications, replace: false),
+            isNull);
+        expect(phone.subscribed, isFalse);
       }, () => api.client);
     });
   });
@@ -843,6 +1146,26 @@ void main() {
       await tester.pumpWidget(SizedBox());
       await tester.pump(Duration(seconds: 1));
     }
+
+    testWidgets('talkgroup controls are labeled for screen readers',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        await pumpApp(tester, MySystemsPage());
+        expect(find.byTooltip('Open menu'), findsOneWidget);
+        await tester.tap(find.text('Test System'));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel('Select Dispatch'), findsOneWidget);
+        expect(find.byTooltip('Transcribed'), findsNWidgets(2));
+        expect(
+            tester.getSemantics(find.text('Show only transcribed talkgroups')),
+            isSemantics(hasToggledState: true));
+        await leave(tester);
+      }, () => api.client);
+      semantics.dispose();
+    });
 
     testWidgets('searching talkgroups keeps the field and does not re-fetch',
         (tester) async {
@@ -1187,6 +1510,98 @@ void main() {
           await finishMessages(tester);
         }, () => FakeApi().client);
       });
+
+      testWidgets('alert rules export and import on their own',
+          (tester) async {
+        useTallScreen(tester);
+        final files = FakeBackupFiles()
+          ..toOpen = exportAlertRules([alertRule()]);
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: SettingsPage(files: files)));
+          await tester.tap(find.text('Export Alert Rules'));
+          await tester.pumpAndSettle();
+          expect(find.text('You have no alert rules to export.'),
+              findsOneWidget);
+          expect(files.saved, isEmpty);
+
+          await tester.tap(find.text('Import Alert Rules'));
+          await tester.pumpAndSettle();
+          final notifications = stateOf(tester).notifications;
+          expect(notifications.rules.single.name, 'Fires');
+          // The relay isn't part of the file, so it's left alone.
+          expect(notifications.address, isEmpty);
+          expect(find.text('Imported 1 alert rule.'), findsOneWidget);
+
+          await tester.tap(find.text('Export Alert Rules'));
+          await tester.pumpAndSettle();
+          expect(parseAlertRulesBackup(files.saved.values.single).single.name,
+              'Fires');
+
+          await tester.tap(find.text('Import Alert Rules'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(TextButton, 'Add'));
+          await tester.pumpAndSettle();
+          expect(notifications.rules, hasLength(1));
+          expect(find.text('You already had everything in this file.'),
+              findsOneWidget);
+          await finishMessages(tester);
+        }, () => FakeApi().client);
+      });
+
+      testWidgets('a start page chosen in settings opens on launch',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
+          expect(find.text('Systems'), findsOneWidget); // The current choice.
+          await tester.tap(find.text('Start Page'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Talkgroups'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Choose from a system...'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Test System'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Fire'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Start on This Talkgroup'));
+          await tester.pumpAndSettle();
+          expect(find.text('Fire (Test System)'), findsOneWidget);
+          await finishMessages(tester);
+
+          // A fresh start opens that stream, with Systems behind it.
+          await tester.pumpWidget(SizedBox());
+          await pumpApp(tester, MySystemsPage(openStartPage: true));
+          expect(find.widgetWithText(AppBar, 'Stream'), findsOneWidget);
+          expect(api.calls.last.url.queryParameters['talkgroup'], '2');
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(AppBar, 'Systems'), findsOneWidget);
+          await tester.pump(Duration(seconds: 1));
+        }, () => api.client);
+      });
+
+      testWidgets('a favorites start page opens the favorites list',
+          (tester) async {
+        SharedPreferences.setMockInitialValues(
+            {'startPage': jsonEncode(StartPage.favorites.toJson())});
+        await http.runWithClient(() async {
+          await pumpApp(tester, MySystemsPage(openStartPage: true));
+          expect(find.widgetWithText(AppBar, 'Favorites'), findsOneWidget);
+          expect(find.text('No favorites yet.'), findsOneWidget);
+        }, () => FakeApi().client);
+      });
+
+      testWidgets('without openStartPage, the app stays on Systems',
+          (tester) async {
+        SharedPreferences.setMockInitialValues(
+            {'startPage': jsonEncode(StartPage.favorites.toJson())});
+        await http.runWithClient(() async {
+          await pumpApp(tester, MySystemsPage());
+          expect(find.widgetWithText(AppBar, 'Systems'), findsOneWidget);
+        }, () => FakeApi().client);
+      });
     });
 
     group('notification settings', () {
@@ -1347,6 +1762,63 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('a favorite fills the rule from a bottom sheet',
+          (tester) async {
+        useTallScreen(tester);
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([
+            favoriteOf(1),
+            {
+              'systemId': 'other',
+              'talkgroups': [talkgroup(9, 'Elsewhere')]
+            },
+          ]),
+        });
+        final api = FakeApi()
+          ..systems = [
+            {'id': 'sys', 'name': 'Test System'},
+            {'id': 'other', 'name': 'Other System'},
+          ]
+          ..talkgroupsBySystem['other'] = [talkgroup(9, 'Elsewhere')];
+        await http.runWithClient(() async {
+          await tester.pumpWidget(ChangeNotifierProvider(
+            create: (_) => MyAppState(push: FakePush()),
+            child: MaterialApp(home: RuleEditorPage()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Choose from favorites'));
+          await tester.pumpAndSettle();
+          expect(find.text('Favorites'), findsOneWidget);
+          expect(find.text('Other System'), findsOneWidget);
+          await tester.tap(find.text('Elsewhere'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(find.text('Other System'), findsOneWidget);
+          expect(find.text('Talkgroups (1 chosen)'), findsOneWidget);
+          expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+        }, () => api.client);
+      });
+
+      testWidgets('without favorites the picker says how to add one',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await tester.pumpWidget(ChangeNotifierProvider(
+            create: (_) => MyAppState(push: FakePush()),
+            child: MaterialApp(home: RuleEditorPage()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Choose from favorites'));
+          await tester.pumpAndSettle();
+          expect(find.text('No favorites yet.'), findsOneWidget);
+          expect(find.text('Add one from a call stream.'), findsOneWidget);
+        }, () => api.client);
+      });
+
       testWidgets('pausing, resuming, and a relay that can\'t push',
           (tester) async {
         useTallScreen(tester);
@@ -1373,6 +1845,59 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Pause Notifications'), findsOneWidget);
           expect(api.relayPuts.last['paused'], isFalse);
+        }, () => api.client);
+      });
+
+      testWidgets('settings carry the start page and relay key to a new phone',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        final files = FakeBackupFiles();
+        Future<void> pumpWith(Map<String, Object> stored) async {
+          SharedPreferences.setMockInitialValues(stored);
+          await tester.pumpWidget(ChangeNotifierProvider(
+            create: (_) => MyAppState(push: FakePush()),
+            child: MaterialApp(home: Scaffold(body: SettingsPage(files: files))),
+          ));
+          await tester.pumpAndSettle();
+        }
+
+        await http.runWithClient(() async {
+          await pumpWith({
+            'startPage': jsonEncode(StartPage.favorites.toJson()),
+            notificationPrefsKey: jsonEncode({
+              'address': 'relay.test',
+              'port': null,
+              'key': 'good-key',
+              'subscribed': true,
+              'rules': [alertRule().toJson()],
+            }),
+          });
+          await tester.tap(find.text('Export Settings'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('keep it private'), findsOneWidget);
+          final file = files.saved.values.single;
+          expect(file, contains('good-key'));
+          expect(file, isNot(contains('Fires')));
+          await finishMessages(tester);
+
+          // A new phone.
+          await tester.pumpWidget(SizedBox());
+          await pumpWith({});
+          files.toOpen = file;
+          await tester.tap(find.text('Import Settings'));
+          await tester.pumpAndSettle();
+          expect(
+              find.text('Imported your start page. Connected to relay.test '
+                  'for notifications.'),
+              findsOneWidget);
+          final state = tester
+              .element(find.byType(SettingsPage))
+              .read<MyAppState>();
+          expect(state.startPage.kind, StartPageKind.favorites);
+          expect(state.notifications.subscribed, isTrue);
+          expect(state.notifications.key, 'good-key');
+          await finishMessages(tester);
         }, () => api.client);
       });
     });
@@ -1706,6 +2231,91 @@ void main() {
         }, () => api.client);
       });
 
+      // Enough calls that most are off screen.
+      List<Map<String, dynamic>> manyCalls(String prefix, int newest) => [
+            for (var i = 0; i < 30; i++)
+              call('$prefix$i', newest - i * 10, transcript: {'text': '$prefix$i'})
+          ];
+
+      testWidgets('a notification for an older call loads back and scrolls to it',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = manyCalls('new', 10000)
+          ..olderPages = [manyCalls('old', 9000), manyCalls('older', 8000)];
+        await http.runWithClient(() async {
+          await pumpApp(
+              tester,
+              ListenerPage(
+                selectedTalkgroups: selected,
+                currentSystem: 'sys',
+                highlightCallId: 'old25',
+                highlightStartTime: 9000 - 250,
+              ));
+          await tester.pumpAndSettle();
+
+          // Being near the end of the list then loads the next page as
+          // usual, but the call stays in view.
+          final card = find.byKey(ValueKey('highlighted-call'));
+          expect(card, findsOneWidget);
+          final screen = tester.getRect(find.byType(ListView));
+          final rect = tester.getRect(card);
+          expect(rect.top, greaterThanOrEqualTo(screen.top));
+          expect(rect.bottom, lessThanOrEqualTo(screen.bottom));
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a notification call that is gone stops the search once past it',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = manyCalls('new', 10000)
+          ..olderPages = [manyCalls('old', 9000), manyCalls('older', 8000)];
+        await http.runWithClient(() async {
+          await pumpApp(
+              tester,
+              ListenerPage(
+                selectedTalkgroups: selected,
+                currentSystem: 'sys',
+                highlightCallId: 'missing',
+                highlightStartTime: 8950,
+              ));
+          await tester.pumpAndSettle();
+
+          expect(find.text("Couldn't find the call from that notification."),
+              findsOneWidget);
+          expect(
+              api.calls.where(
+                  (c) => c.url.queryParameters.containsKey('before_ts')),
+              hasLength(1));
+          // Still at the top, where the user left it.
+          expect(find.text('new0'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('call cards are labeled for screen readers', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final api = FakeApi()
+          ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.byTooltip('More actions'), findsNothing);
+          expect(find.byTooltip('Play call'), findsOneWidget);
+          expect(
+              tester.getSemantics(find.text('hello')),
+              isSemantics(
+                  hasLongPressAction: true,
+                  onLongPressHint: 'show call actions'));
+
+          await tester.tap(find.byTooltip('Play call'));
+          await tester.pump();
+          expect(find.byTooltip('Stop call'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+        semantics.dispose();
+      });
+
       testWidgets('a failed load offers a working retry', (tester) async {
         final api = FakeApi()..failCalls = true;
         await http.runWithClient(() async {
@@ -1737,6 +2347,392 @@ void main() {
           await leave(tester);
         }, () => api.client);
       });
+
+      testWidgets('a long press copies the audio link', (tester) async {
+        final api = FakeApi()
+          ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform,
+            (methodCall) async {
+          if (methodCall.method == 'Clipboard.setData') {
+            copied = (methodCall.arguments as Map)['text'];
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(
+            SystemChannels.platform, null));
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          await tester.longPress(find.text('hello'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Copy Audio Link'));
+          await tester.pumpAndSettle();
+          expect(copied, 'https://audio.clearcutradio.app/sys/1/a.m4a');
+          expect(find.text('Audio link copied.'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a long press downloads the audio to a chosen file',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
+        final files = FakeAudioFiles();
+        await http.runWithClient(() async {
+          await pumpApp(
+              tester,
+              ListenerPage(
+                selectedTalkgroups: selected,
+                currentSystem: 'sys',
+                audioFiles: files,
+              ));
+          await tester.longPress(find.text('hello'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Download Audio'));
+          await tester.pumpAndSettle();
+          expect(files.saved['a.m4a'], [1, 2, 3]);
+          expect(files.types['a.m4a'], 'audio/mp4');
+          expect(find.text('Audio saved.'), findsOneWidget);
+
+          files.saved.clear();
+          api.audioMissing = true;
+          await tester.longPress(find.text('hello'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Download Audio'));
+          await tester.pumpAndSettle();
+          expect(files.saved, isEmpty);
+          expect(find.text("Couldn't download that call's audio."),
+              findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a long press saves a corrected transcript', (tester) async {
+        final api = FakeApi()
+          ..latestCalls = [
+            call('a', 10, transcript: {'text': 'engine for to scene'})
+          ];
+        TranscriptCorrections.url = 'https://relay.test/v1/corrections';
+        addTearDown(() => TranscriptCorrections.url = correctionsUrl);
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          await tester.longPress(find.text('engine for to scene'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Correct Transcript'));
+          await tester.pumpAndSettle();
+
+          // Nothing to submit until the transcript is changed.
+          final submit = find.widgetWithText(TextButton, 'Submit');
+          expect(tester.widget<TextButton>(submit).onPressed, isNull);
+          await tester.enterText(
+              find.byType(TextField).last, 'engine four to scene');
+          await tester.pump();
+          await tester.tap(submit);
+          await tester.pumpAndSettle();
+          expect(find.text('Correction submitted'), findsOneWidget);
+
+          // Sent without an access key, and no longer waiting on the phone.
+          final request = api.correctionRequests.single;
+          expect(request.headers['Authorization'], isNull);
+          final sent = jsonDecode(request.body);
+          expect(sent['installId'], startsWith('i'));
+          expect(sent['callId'], 'a');
+          expect(sent['systemId'], 'sys');
+          expect(sent['talkgroupId'], 1);
+          expect(sent['audioFile'], 'audio/sys/1/a.m4a');
+          expect(sent['originalTranscript'], 'engine for to scene');
+          expect(sent['correctedTranscript'], 'engine four to scene');
+          expect(await TranscriptCorrections.pending(), isEmpty);
+          await leave(tester);
+        }, () => api.client);
+      });
+    });
+  });
+
+  group('advanced search', () {
+    Future<void> pumpSearch(WidgetTester tester) async {
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => MyAppState(),
+        child: MaterialApp(home: Scaffold(body: AdvancedSearch())),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseDispatch(WidgetTester tester) async {
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test System').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dispatch'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(SizedBox());
+      await tester.pump(Duration(seconds: 1));
+    }
+
+    test('picked times keep their minutes, and a reversed range is rejected',
+        () {
+      final start = DateTime(2026, 11, 1, 14, 30);
+      final end = DateTime(2026, 11, 1, 16, 0);
+      final range = searchRange(start, end, DateTime(2026, 11, 5));
+      expect(range.start, start.millisecondsSinceEpoch ~/ 1000);
+      expect(range.end, end.millisecondsSinceEpoch ~/ 1000 + 60);
+
+      final endOnly = searchRange(null, end, DateTime(2026, 11, 5));
+      expect(endOnly.start,
+          end.subtract(Duration(days: 1)).millisecondsSinceEpoch ~/ 1000);
+      expect(endOnly.end, end.millisecondsSinceEpoch ~/ 1000 + 60);
+
+      final now = DateTime(2026, 11, 5, 12, 0);
+      final recent = searchRange(null, null, now);
+      expect(recent.end, now.millisecondsSinceEpoch ~/ 1000);
+      expect(recent.start, recent.end - 24 * 60 * 60);
+
+      expect(() => searchRange(end, start, now), throwsArgumentError);
+    });
+
+    testWidgets('shows transcript text and pages through the range',
+        (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [call('b', now - 120, transcript: 'smoke visible')],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('fire on main'), findsOneWidget);
+        expect(find.text('smoke visible'), findsOneWidget);
+        expect(find.textContaining('{text:'), findsNothing);
+
+        final requests = api.calls
+            .where((r) => r.url.queryParameters.containsKey('after_ts'))
+            .toList();
+        expect(requests, hasLength(3));
+        final first = requests.first.url.queryParameters;
+        expect(first['system'], 'sys');
+        expect(first['talkgroup'], '1');
+        expect(int.parse(first['before_ts']!),
+            greaterThan(int.parse(first['after_ts']!)));
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a keyword filters the results', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('a', now - 60, transcript: {'text': 'engine 12 responding'}),
+            call('b', now - 120, transcript: {'text': 'nothing here'}),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.enterText(find.byType(TextField).last, 'engine');
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('engine 12 responding'), findsOneWidget);
+        expect(find.text('nothing here'), findsNothing);
+        expect(find.textContaining('1 call matching "engine"'), findsOneWidget);
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a keyword does not match other transcript fields',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('a', now - 60, transcript: {
+              'text': 'engine 12 responding',
+              'audioFile': 'audio/a.m4a',
+            }),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.enterText(find.byType(TextField).last, 'm4a');
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('No calls match'), findsOneWidget);
+        expect(find.textContaining('engine 12'), findsNothing);
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('results play and long-press for the call actions',
+        (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Play call'));
+        await tester.pump();
+        expect(find.byTooltip('Stop call'), findsOneWidget);
+
+        await tester.longPress(find.text('fire on main'));
+        await tester.pumpAndSettle();
+        expect(find.text('Copy Audio Link'), findsOneWidget);
+        expect(find.text('Download Audio'), findsOneWidget);
+        expect(find.text('Correct Transcript'), findsOneWidget);
+
+        await tester.tapAt(const Offset(400, 50));
+        await tester.pumpAndSettle();
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('the parameters collapse to show the results',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [call('a', now - 60, transcript: {'text': 'fire on main'})],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Search parameters'), findsOneWidget);
+        expect(find.text('Search talkgroups'), findsNothing);
+        expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+        expect(find.text('fire on main'), findsOneWidget);
+
+        await tester.tap(find.text('Search parameters'));
+        await tester.pumpAndSettle();
+        expect(find.text('Search talkgroups'), findsOneWidget);
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('results sort newest or oldest first', (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final api = FakeApi()
+        ..rangePages = [
+          [
+            call('old', now - 120, transcript: {'text': 'older call'}),
+            call('new', now - 60, transcript: {'text': 'newer call'}),
+          ],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        // The API order isn't trusted: the default is newest first.
+        expect(tester.getTopLeft(find.text('newer call')).dy,
+            lessThan(tester.getTopLeft(find.text('older call')).dy));
+
+        await tester.tap(find.text('Newest first'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Oldest first'));
+        await tester.pumpAndSettle();
+        expect(find.text('Oldest first'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('older call')).dy,
+            lessThan(tester.getTopLeft(find.text('newer call')).dy));
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('a favorite fills its system and talkgroups', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'favorites': jsonEncode([
+          favoriteOf(1),
+          {
+            'systemId': 'other',
+            'talkgroups': [talkgroup(9, 'Elsewhere')]
+          },
+        ]),
+      });
+      final api = FakeApi()
+        ..systems = [
+          {'id': 'sys', 'name': 'Test System'},
+          {'id': 'other', 'name': 'Other System'},
+        ]
+        ..talkgroupsBySystem['other'] = [talkgroup(9, 'Elsewhere')];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await tester.tap(find.text('Choose from favorites'));
+        await tester.pumpAndSettle();
+        expect(find.text('Favorites'), findsOneWidget);
+        await tester.tap(find.text('Elsewhere'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Other System'), findsOneWidget);
+        expect(find.text('Talkgroups (1 chosen)'), findsOneWidget);
+        expect(find.text('Elsewhere'), findsWidgets);
+        expect(find.byType(Checkbox), findsOneWidget);
+        expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+        await leave(tester);
+      }, () => api.client);
+    });
+  });
+
+  group('app', () {
+    testWidgets('back at the root asks before exiting', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final api = FakeApi();
+      await http.runWithClient(() async {
+        await tester.pumpWidget(MyApp());
+        await tester.pumpAndSettle();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Exit app?'), findsOneWidget);
+        expect(calls.where((c) => c.method == 'SystemNavigator.pop'), isEmpty);
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Exit app?'), findsNothing);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        expect(
+            calls.where((c) => c.method == 'SystemNavigator.pop'), hasLength(1));
+      }, () => api.client);
     });
   });
 }
