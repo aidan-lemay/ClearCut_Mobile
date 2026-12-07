@@ -750,6 +750,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
     await tester.pumpAndSettle();
     expect(find.text('Version 2.8.1+3'), findsOneWidget);
+    expect(find.text("What's new"), findsOneWidget);
+    expect(find.textContaining('Advanced Search finds'), findsOneWidget);
+    expect(find.textContaining('Pressing the Android back button'),
+        findsOneWidget);
   });
 
   group('notifications', () {
@@ -2239,8 +2243,7 @@ void main() {
         await http.runWithClient(() async {
           await pumpApp(tester,
               ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
-          expect(find.text('Long-press a call for more actions.'),
-              findsOneWidget);
+          expect(find.byTooltip('More actions'), findsNothing);
           expect(find.byTooltip('Play call'), findsOneWidget);
           expect(
               tester.getSemantics(find.text('hello')),
