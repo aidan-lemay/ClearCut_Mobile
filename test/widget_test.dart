@@ -2239,6 +2239,8 @@ void main() {
         await http.runWithClient(() async {
           await pumpApp(tester,
               ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.text('Long-press a call for more actions.'),
+              findsOneWidget);
           expect(find.byTooltip('Play call'), findsOneWidget);
           expect(
               tester.getSemantics(find.text('hello')),
