@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -736,6 +737,19 @@ void main() {
         'https://github.com/aidan-lemay/ClearCut_Mobile/blob/main/PRIVACY.md');
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
     expect(find.widgetWithText(TextButton, 'Privacy Policy'), findsOneWidget);
+  });
+
+  testWidgets('the Info page shows the installed version', (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Clearcut Mobile',
+      packageName: 'com.aidanlemay.clearcut_mobile',
+      version: '2.8.1',
+      buildNumber: '3',
+      buildSignature: '',
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: InfoPage())));
+    await tester.pumpAndSettle();
+    expect(find.text('Version 2.8.1+3'), findsOneWidget);
   });
 
   group('notifications', () {
