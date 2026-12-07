@@ -6,6 +6,7 @@ import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
 import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
@@ -102,7 +103,35 @@ class MyApp extends StatelessWidget {
           ),
           textTheme: ThemeData.dark().textTheme,
         ),
-        home: MySystemsPage(openStartPage: openStartPage),
+        home: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) async {
+            if (didPop) return;
+            final context = navigatorKey.currentContext;
+            if (context == null) return;
+            final exit = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text('Exit app?'),
+                content: Text('Are you sure you want to exit?'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: Text('Exit'),
+                  ),
+                ],
+              ),
+            );
+            if (exit == true) {
+              SystemNavigator.pop();
+            }
+          },
+          child: MySystemsPage(openStartPage: openStartPage),
+        ),
       ),
     );
   }
