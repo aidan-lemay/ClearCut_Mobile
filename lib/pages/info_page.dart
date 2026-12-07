@@ -77,8 +77,8 @@ class InfoPage extends StatelessWidget {
                   SizedBox(height: 8),
                   Text(
                     'Advanced Search finds historical calls for a system and '
-                    'its talkgroups between two dates, with an optional '
-                    'keyword. It pages back through the whole range.',
+                    'its talkgroups between two dates and times, with an '
+                    'optional keyword. It pages back through the whole range.',
                     style: TextStyle(fontSize: 14),
                   ),
                   SizedBox(height: 8),
