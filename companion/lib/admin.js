@@ -21,7 +21,7 @@ function checkPassword(password) {
  * A small HTTP server on a local Unix socket. It is not reachable over the
  * network; the admin CLI uses it so changes are safe while the app runs.
  */
-function createAdminServer(store) {
+function createAdminServer(store, { onUsersChanged } = {}) {
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://admin');
@@ -44,6 +44,7 @@ function createAdminServer(store) {
             sendError(res, 404, 'No such user.');
             return;
           }
+          onUsersChanged?.();
           sendJson(res, 200, { ok: true, removed });
           return;
         }
@@ -56,6 +57,7 @@ function createAdminServer(store) {
             sendError(res, 404, 'No such user.');
             return;
           }
+          onUsersChanged?.();
           sendJson(res, 200, { ok: true, ...result });
           return;
         }

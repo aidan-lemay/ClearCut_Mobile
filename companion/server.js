@@ -8,6 +8,9 @@ const { Store } = require('./lib/store');
 const { createAdminServer } = require('./lib/admin');
 const { createAccounts } = require('./lib/accounts');
 const { createClearcutProxy } = require('./lib/clearcut');
+const { createNotificationsApi } = require('./lib/notifications_api');
+const { createNotifier } = require('./lib/notifier');
+const { createPush } = require('./lib/push');
 const { serveStatic } = require('./lib/static');
 const { HttpError, sendError } = require('./lib/http');
 
@@ -55,6 +58,14 @@ const accounts = createAccounts(store, {
   secureCookie,
 });
 const clearcut = createClearcutProxy({ correctionsUrl: CORRECTIONS_URL });
+const push = createPush(store);
+const notifier = createNotifier({ store, push });
+const notifications = createNotificationsApi({
+  store,
+  notifier,
+  push,
+  sessionUser: accounts.sessionUser,
+});
 
 let adminServer = null;
 
@@ -68,7 +79,9 @@ function startAdmin() {
       return;
     }
   }
-  adminServer = createAdminServer(store);
+  adminServer = createAdminServer(store, {
+    onUsersChanged: () => notifier.refresh(),
+  });
   adminServer.on('error', (error) => {
     console.error(`Admin socket ${ADMIN_SOCKET}:`, error.message);
     adminServer = null;
@@ -126,6 +139,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (await accounts.handle(req, res, url)) return;
+    if (await notifications.handle(req, res, url)) return;
     if (await clearcut.handle(req, res, url)) return;
 
     if (url.pathname.startsWith('/api/')) {
@@ -149,6 +163,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 startAdmin();
+notifier.start();
 
 server.listen(PORT, HOST, () => {
   console.log(
@@ -165,6 +180,8 @@ server.listen(PORT, HOST, () => {
 
 function shutdown() {
   closeAdmin();
+  notifier.stop();
+  store.flush();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();
 }

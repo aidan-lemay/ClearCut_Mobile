@@ -21,6 +21,8 @@ services:
       # COOKIE_SECURE: "1"
       # Set to 0 to turn account creation off:
       # ALLOW_REGISTRATION: "0"
+      # Web Push contact for VAPID; use your address or site URL:
+      # VAPID_SUBJECT: "mailto:you@example.com"
 
 volumes:
   companion-data:
