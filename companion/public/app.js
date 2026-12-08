@@ -236,6 +236,8 @@
     startPage: normalizeStartPage(storage.get('startPage', { kind: 'systems' })),
     autoPlay: storage.get('autoPlay', false) === true,
     playingId: null,
+    notifications: null,
+    pushSubscriptionId: storage.get('pushSubscriptionId', null),
   };
 
   const audio = new Audio();
@@ -991,6 +993,152 @@
     }
   }
 
+  let serviceWorkerRegistration = null;
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+    if (!serviceWorkerRegistration) {
+      serviceWorkerRegistration = navigator.serviceWorker
+        .register('/sw.js')
+        .catch((error) => {
+          serviceWorkerRegistration = null;
+          throw error;
+        });
+    }
+    return serviceWorkerRegistration;
+  }
+
+  function pushSupport() {
+    if (!window.isSecureContext) {
+      return {
+        ok: false,
+        message: 'Notifications need HTTPS or localhost.',
+      };
+    }
+    if (
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      return {
+        ok: false,
+        message: 'This browser does not support web push notifications.',
+      };
+    }
+    const ua = navigator.userAgent;
+    const ios =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      navigator.standalone === true;
+    if (ios && !standalone) {
+      return {
+        ok: false,
+        ios: true,
+        message:
+          'On iPhone and iPad, add Clearcut to the Home Screen first. ' +
+          'Tap Share, choose Add to Home Screen, then open it from the icon.',
+      };
+    }
+    return { ok: true, ios, standalone };
+  }
+
+  function pushKey(value) {
+    const padding = '='.repeat((4 - (value.length % 4)) % 4);
+    const raw = atob(
+      `${value}${padding}`.replace(/-/g, '+').replace(/_/g, '/'),
+    );
+    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+  }
+
+  function deviceLabel() {
+    const ua = navigator.userAgent;
+    let browser = 'Browser';
+    if (/Edg\//.test(ua)) browser = 'Edge';
+    else if (/Firefox\//.test(ua)) browser = 'Firefox';
+    else if (/Chrome\//.test(ua)) browser = 'Chrome';
+    else if (/Safari\//.test(ua)) browser = 'Safari';
+    let system = 'device';
+    if (/iPhone|iPad|iPod/.test(ua)) system = 'iPhone/iPad';
+    else if (/Android/.test(ua)) system = 'Android';
+    else if (/Mac OS X/.test(ua)) system = 'Mac';
+    else if (/Windows/.test(ua)) system = 'Windows';
+    else if (/Linux/.test(ua)) system = 'Linux';
+    return `${browser} on ${system}`.slice(0, 60);
+  }
+
+  async function loadNotifications() {
+    const data = await api('/api/notifications');
+    state.notifications = data;
+    return data;
+  }
+
+  async function enableNotifications(settings) {
+    const support = pushSupport();
+    if (!support.ok) throw new Error(support.message);
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      throw new Error(
+        permission === 'denied'
+          ? 'Notifications are blocked. Allow them in your browser settings.'
+          : 'Notifications were not allowed.',
+      );
+    }
+    const registration = await registerServiceWorker();
+    await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const options = {
+        userVisibleOnly: true,
+        applicationServerKey: pushKey(settings.vapidPublicKey),
+      };
+      try {
+        subscription = await registration.pushManager.subscribe(options);
+      } catch {
+        const old = await registration.pushManager.getSubscription();
+        if (old) await old.unsubscribe().catch(() => {});
+        subscription = await registration.pushManager.subscribe(options);
+      }
+    }
+    const data = await api('/api/notifications/subscribe', {
+      method: 'POST',
+      body: {
+        subscription: subscription.toJSON(),
+        label: deviceLabel(),
+      },
+    });
+    state.notifications = data;
+    if (data.subscription?.id) {
+      state.pushSubscriptionId = data.subscription.id;
+      storage.set('pushSubscriptionId', data.subscription.id);
+    }
+    return data;
+  }
+
+  async function disableNotifications() {
+    const registration = await registerServiceWorker().catch(() => null);
+    const subscription =
+      registration && registration.pushManager
+        ? await registration.pushManager
+            .getSubscription()
+            .catch(() => null)
+        : null;
+    const id = state.pushSubscriptionId;
+    if (id) {
+      try {
+        await api(`/api/notifications/subscriptions/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // The server may already have removed it.
+      }
+    }
+    if (subscription) await subscription.unsubscribe().catch(() => {});
+    state.pushSubscriptionId = null;
+    storage.set('pushSubscriptionId', null);
+  }
+
   function renderAccountButton() {
     const button = $('#account-button');
     if (!button) return;
@@ -1008,7 +1156,7 @@
     }
     const body = document.createElement('div');
     body.innerHTML = `<p>Signed in as <strong>@${esc(state.user.username)}</strong>.</p>
-      <p class="small muted">Your favorites are saved to this account.</p>`;
+      <p class="small muted">Your favorites and notification rules are saved to this account.</p>`;
     showModal({
       title: 'Account',
       body,
@@ -1062,8 +1210,8 @@
         mode === 'login' ? 'current-password' : 'new-password';
       note.textContent =
         mode === 'login'
-          ? 'Accounts keep your favorites in sync across browsers.'
-          : 'An account stores only a username, a password hash, and your favorites.';
+          ? 'Accounts keep your favorites and notification rules in sync.'
+          : 'An account stores a username, a password hash, favorites, and notification rules.';
       error.textContent = '';
     }
 
@@ -1130,6 +1278,7 @@
   }
 
   async function logout() {
+    if (state.user) await disableNotifications().catch(() => {});
     try {
       await api('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -1138,6 +1287,7 @@
     clearTimeout(accountSaveTimer);
     state.user = null;
     state.favoritesAccount = [];
+    state.notifications = null;
     renderAccountButton();
     render();
     toast('Signed out. Browser favorites are still here.');
@@ -1379,6 +1529,7 @@
       return { name: 'systems' };
     }
     if (hash === '#/favorites') return { name: 'favorites' };
+    if (hash === '#/notifications') return { name: 'notifications' };
     if (hash === '#/search') return { name: 'search' };
     if (hash === '#/settings') return { name: 'settings' };
     if (hash === '#/info') return { name: 'info' };
@@ -1488,6 +1639,9 @@
         break;
       case 'favorites':
         show(viewFavorites(root, token));
+        break;
+      case 'notifications':
+        show(viewNotifications(root, token));
         break;
       case 'search':
         show(viewSearch(root, token));
@@ -2764,6 +2918,663 @@
     token.add(() => root.replaceChildren());
   }
 
+  // ----------------------------------------------------------- Notifications
+
+  function formatWhen(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+  }
+
+  function ruleModeText(rule) {
+    if (rule.mode === 'all') return 'Every call';
+    if (rule.mode === 'transcripts') return 'Every transcript';
+    return `Keywords: ${rule.keywords.join(', ')}`;
+  }
+
+  function ruleSummary(rule) {
+    const count = rule.talkgroups.length;
+    return `${ruleModeText(rule)} · ${systemName(rule.systemId)} · ${count} ${
+      count === 1 ? 'talkgroup' : 'talkgroups'
+    }`;
+  }
+
+  function newRuleId() {
+    return crypto.randomUUID
+      ? crypto.randomUUID()
+      : `r${Date.now()}${Math.random().toString(36).slice(2)}`;
+  }
+
+  async function viewNotifications(root, token) {
+    if (!state.user) {
+      root.innerHTML = `<section class="page">
+        <div class="page-head"><h1>Notifications</h1></div>
+        <div class="section stack">
+          <p>Sign in to keep alert rules across your devices. Only one device
+            receives notifications at a time, and you choose it here.</p>
+          <p class="muted small">Notifications work in Chrome, Chromium,
+            Firefox, Edge, and Safari. On iPhone and iPad, add Clearcut to the
+            Home Screen first.</p>
+          <button type="button" class="primary" data-auth="login">Sign in</button>
+        </div>
+      </section>`;
+      root.addEventListener('click', (event) => {
+        if (event.target.closest('[data-auth]')) openAuth('login');
+      });
+      token.add(() => root.replaceChildren());
+      return;
+    }
+
+    root.innerHTML = `<section class="page">
+      <div class="page-head">
+        <h1>Notifications</h1>
+        <p class="muted">One account, shared rules, one active device.</p>
+      </div>
+      <div id="notifications-body"><div class="spinner" role="status"></div></div>
+    </section>`;
+
+    const body = $('#notifications-body', root);
+    try {
+      await loadNotifications();
+    } catch (error) {
+      if (token.cancelled) return;
+      if (error.status === 401) {
+        state.user = null;
+        state.notifications = null;
+        render();
+        return;
+      }
+      body.innerHTML = `<div class="empty"><p>${esc(
+        error.message || "Couldn't load notifications.",
+      )}</p><button type="button" id="notifications-retry">Try Again</button></div>`;
+      $('#notifications-retry', body).addEventListener('click', () => render());
+      return;
+    }
+    if (token.cancelled) return;
+
+    const support = pushSupport();
+    const subscriptions = state.notifications.subscriptions || [];
+    const active = subscriptions.find((item) => item.active);
+    const local = subscriptions.find(
+      (item) => item.id === state.pushSubscriptionId,
+    );
+    const localActive = Boolean(active && local && active.id === local.id);
+    const permission =
+      'Notification' in window ? Notification.permission : 'default';
+
+    let statusTitle = 'Notifications are off on this device.';
+    let statusText = active
+      ? `${active.label} is receiving notifications.`
+      : 'No device is receiving notifications.';
+    const statusButtons = [];
+    if (!support.ok) {
+      statusTitle = 'Notifications are not available here.';
+      statusText = support.message;
+    } else if (permission === 'denied') {
+      statusTitle = 'Notifications are blocked.';
+      statusText =
+        'Allow notifications for this site in your browser settings, then reload.';
+    } else if (localActive && permission === 'granted') {
+      statusTitle = 'This device is receiving notifications.';
+      statusText = 'Rules are shared by your account. Only this device receives alerts.';
+      statusButtons.push(
+        '<button type="button" class="primary" data-test-push>Send Test</button>',
+        '<button type="button" data-disable-push>Stop on this Device</button>',
+      );
+    } else {
+      statusButtons.push(
+        '<button type="button" class="primary" data-enable-push>Start on this Device</button>',
+      );
+    }
+
+    const deviceRows = subscriptions
+      .map((subscription) => {
+        const isLocal = subscription.id === state.pushSubscriptionId;
+        const last = subscription.lastPushAt
+          ? formatWhen(subscription.lastPushAt)
+          : '';
+        return `<div class="settings-item">
+          <div class="settings-main">
+            <strong>${esc(subscription.label)}${
+              isLocal ? ' <span class="badge">This browser</span>' : ''
+            }${
+              subscription.active
+                ? ' <span class="badge accent">Receiving</span>'
+                : ''
+            }</strong>
+            <p>${last ? `Last push ${esc(last)}` : 'No pushes yet'}</p>
+          </div>
+          ${
+            isLocal
+              ? ''
+              : `<div class="settings-actions"><button type="button" class="danger" data-remove-push="${esc(
+                  subscription.id,
+                )}">Remove</button></div>`
+          }
+        </div>`;
+      })
+      .join('');
+
+    const rules = state.notifications.rules || [];
+    const ruleRows = rules
+      .map(
+        (rule) => `<div class="settings-item">
+          <label class="toggle" title="Enable this rule">
+            <input type="checkbox" data-rule-toggle="${esc(rule.id)}" ${
+              rule.enabled ? 'checked' : ''
+            }>
+          </label>
+          <div class="settings-main">
+            <strong>${esc(rule.name)}</strong>
+            <p>${esc(ruleSummary(rule))}</p>
+          </div>
+          <div class="settings-actions">
+            <button type="button" data-edit-rule="${esc(rule.id)}">Edit</button>
+          </div>
+        </div>`,
+      )
+      .join('');
+
+    body.innerHTML = `<div class="section stack">
+      <h2>This Device</h2>
+      <p><strong>${esc(statusTitle)}</strong></p>
+      <p class="muted small">${esc(statusText)}</p>
+      <div class="buttons">${statusButtons.join('')}</div>
+      ${
+        support.ok && !localActive
+          ? '<p class="muted small mt-8">Starting here turns notifications off on the device that is currently receiving them.</p>'
+          : ''
+      }
+    </div>
+
+    <div class="section">
+      <h2>Notification Devices</h2>
+      <div class="settings-list mt-8">${
+        deviceRows || '<p class="muted small">No devices yet.</p>'
+      }</div>
+    </div>
+
+    <div class="section">
+      <h2>Alert Rules</h2>
+      <p class="muted small">Choose which named systems and talkgroups alert
+        you. Rules apply wherever notifications are active.</p>
+      <div class="settings-list mt-8">${
+        ruleRows ||
+        '<p class="muted small">No rules yet. Add one to choose which calls notify you.</p>'
+      }</div>
+      <div class="buttons">
+        <button type="button" data-add-rule>Add Rule</button>
+      </div>
+    </div>`;
+
+    root.addEventListener('click', async (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.closest('[data-auth]')) {
+        openAuth('login');
+        return;
+      }
+      if (button.closest('[data-enable-push]')) {
+        button.disabled = true;
+        try {
+          await enableNotifications(state.notifications);
+          toast('Notifications are on for this device.');
+          render();
+        } catch (error) {
+          toast(error.message || "Couldn't enable notifications.", 'error');
+          button.disabled = false;
+        }
+        return;
+      }
+      if (button.closest('[data-disable-push]')) {
+        if (
+          !(await confirmDialog(
+            'Stop notifications?',
+            'This device will no longer receive notifications. Your rules stay saved.',
+            { confirmLabel: 'Stop', danger: true },
+          ))
+        ) {
+          return;
+        }
+        try {
+          await disableNotifications();
+          await loadNotifications();
+          toast('Notifications are off on this device.');
+          render();
+        } catch (error) {
+          toast(error.message || "Couldn't stop notifications.", 'error');
+        }
+        return;
+      }
+      if (button.closest('[data-test-push]')) {
+        button.disabled = true;
+        try {
+          const data = await api('/api/notifications/test', { method: 'POST' });
+          state.notifications = data;
+          toast('Test sent. It should arrive shortly.');
+          render();
+        } catch (error) {
+          toast(error.message || "Couldn't send a test.", 'error');
+        } finally {
+          button.disabled = false;
+        }
+        return;
+      }
+      if (button.closest('[data-add-rule]')) {
+        await openRuleEditor();
+        return;
+      }
+      const edit = button.closest('[data-edit-rule]');
+      if (edit) {
+        const rule = state.notifications.rules.find(
+          (item) => item.id === edit.dataset.editRule,
+        );
+        if (rule) await openRuleEditor(rule);
+        return;
+      }
+      const remove = button.closest('[data-remove-push]');
+      if (remove) {
+        const subscription = state.notifications.subscriptions.find(
+          (item) => item.id === remove.dataset.removePush,
+        );
+        if (!subscription) return;
+        if (
+          !(await confirmDialog(
+            `Remove ${subscription.label}?`,
+            'This browser will stop receiving notifications. Other devices are not affected.',
+            { confirmLabel: 'Remove', danger: true },
+          ))
+        ) {
+          return;
+        }
+        try {
+          const data = await api(
+            `/api/notifications/subscriptions/${encodeURIComponent(subscription.id)}`,
+            { method: 'DELETE' },
+          );
+          state.notifications = data;
+          toast('Notification device removed.');
+          render();
+        } catch (error) {
+          toast(error.message || "Couldn't remove that device.", 'error');
+        }
+      }
+    });
+
+    root.addEventListener('change', async (event) => {
+      const toggle = event.target.closest('[data-rule-toggle]');
+      if (!toggle) return;
+      const rule = state.notifications.rules.find(
+        (item) => item.id === toggle.dataset.ruleToggle,
+      );
+      if (!rule) return;
+      const previous = rule.enabled;
+      rule.enabled = toggle.checked;
+      try {
+        const data = await api('/api/notifications/rules', {
+          method: 'PUT',
+          body: { rules: state.notifications.rules },
+        });
+        state.notifications = data;
+      } catch (error) {
+        rule.enabled = previous;
+        toggle.checked = previous;
+        toast(error.message || "Couldn't save that rule.", 'error');
+      }
+    });
+
+    token.add(() => root.replaceChildren());
+  }
+
+  async function openRuleEditor(rule = null) {
+    const systems = allSystems().slice();
+    if (rule && !systems.some((system) => system.id === rule.systemId)) {
+      systems.push({ id: rule.systemId, name: systemName(rule.systemId) });
+    }
+    let systemId = rule?.systemId || systems[0]?.id || '';
+    let mode = rule?.mode || 'keywords';
+    let selected = new Map(
+      (rule?.talkgroups || []).map((talkgroup) => [
+        talkgroup.id,
+        { id: talkgroup.id, name: talkgroup.name },
+      ]),
+    );
+    let talkgroups = [];
+    let filter = '';
+    let favoriteIndex = '';
+
+    const body = document.createElement('div');
+    body.innerHTML = `<label class="field">Rule name
+        <input id="rule-name" maxlength="100" value="${esc(rule?.name || '')}" placeholder="Optional, defaults to talkgroup names">
+      </label>
+      <label class="field">Notify me about
+        <select id="rule-mode">
+          <option value="keywords">Keywords</option>
+          <option value="transcripts">Transcripts</option>
+          <option value="all">Every call</option>
+        </select>
+      </label>
+      <p class="muted small" id="rule-mode-note"></p>
+      <label class="field" id="rule-keywords-field">Keywords
+        <input id="rule-keywords" value="${esc(rule?.keywords?.join(', ') || '')}" placeholder="fire, shots fired, mva">
+      </label>
+      <p class="muted small" id="rule-keyword-note">Separate with commas.
+        Matches whole words; end one with * to match word starts, like fire*.</p>
+      <label class="field">System
+        <select id="rule-system">${systems
+          .map(
+            (system) =>
+              `<option value="${esc(system.id)}">${esc(system.name)}</option>`,
+          )
+          .join('')}</select>
+      </label>
+      <label class="field">Choose from favorites
+        <select id="rule-favorite"><option value="">Choose a favorite</option></select>
+      </label>
+      <div class="row mt-12">
+        <strong class="grow">Talkgroups (<span id="rule-tg-count">0</span> chosen)</strong>
+        <button type="button" class="ghost small" id="rule-clear-tgs">Clear</button>
+      </div>
+      <label class="field mt-8">Search talkgroups
+        <input type="search" id="rule-tg-filter" placeholder="Search talkgroups">
+      </label>
+      <div class="check-list mt-8" id="rule-tg-list"></div>
+      <p class="form-error" id="rule-error" role="alert"></p>`;
+
+    const name = $('#rule-name', body);
+    const modeSelect = $('#rule-mode', body);
+    const modeNote = $('#rule-mode-note', body);
+    const keywordsField = $('#rule-keywords-field', body);
+    const keywords = $('#rule-keywords', body);
+    const keywordNote = $('#rule-keyword-note', body);
+    const systemSelect = $('#rule-system', body);
+    const favoriteSelect = $('#rule-favorite', body);
+    const count = $('#rule-tg-count', body);
+    const clear = $('#rule-clear-tgs', body);
+    const filterInput = $('#rule-tg-filter', body);
+    const list = $('#rule-tg-list', body);
+    const error = $('#rule-error', body);
+
+    systemSelect.value = systemId;
+    modeSelect.value = mode;
+
+    const accountFavorites = state.user ? state.favoritesAccount : [];
+    favoriteSelect.innerHTML = '<option value="">Choose a favorite</option>' +
+      accountFavorites
+        .map(
+          (favorite, index) =>
+            `<option value="${index}">${esc(
+              systemName(favorite.systemId),
+            )}: ${esc(favorite.talkgroups.map((tg) => tg.name).join(', '))}</option>`,
+        )
+        .join('');
+    if (accountFavorites.length === 0) {
+      favoriteSelect.disabled = true;
+      favoriteSelect.innerHTML =
+        '<option value="">No favorites saved</option>';
+    }
+
+    function drawMode() {
+      const keywordMode = mode === 'keywords';
+      keywordsField.style.display = keywordMode ? '' : 'none';
+      keywordNote.style.display = keywordMode ? '' : 'none';
+      modeNote.textContent =
+        mode === 'keywords'
+          ? 'Transcripts that contain one of your keywords.'
+          : mode === 'transcripts'
+            ? "Every call once it's transcribed."
+            : 'Every call as it comes in, updated with its transcript if it gets one.';
+      const notTranscribed = talkgroups.filter(
+        (tg) => selected.has(tg.id) && tg.transcribe !== true,
+      ).length;
+      if (mode !== 'all' && notTranscribed > 0) {
+        error.textContent =
+          notTranscribed === 1
+            ? '1 chosen talkgroup is not transcribed, so it will never match. Use Every call for it.'
+            : `${notTranscribed} chosen talkgroups are not transcribed, so they will never match. Use Every call for them.`;
+      } else if (error.dataset.validation !== '1') {
+        error.textContent = '';
+      }
+    }
+
+    function drawTalkgroups() {
+      const query = filter.trim().toLowerCase();
+      const shown = talkgroups.filter(
+        (tg) =>
+          !query ||
+          `${tg.name} ${tg.description || ''} ${tg.id}`
+            .toLowerCase()
+            .includes(query),
+      );
+      list.innerHTML = shown.length
+        ? shown
+            .map((tg) => {
+              const id = Number(tg.id);
+              return `<label class="check-row">
+                <input type="checkbox" data-rule-tg="${id}" ${
+                  selected.has(id) ? 'checked' : ''
+                }>
+                <span class="check-main">
+                  <span class="check-name">${esc(tg.name)}${
+                    tg.transcribe === true
+                      ? ' <span class="badge accent">Transcribed</span>'
+                      : ''
+                  }</span>
+                  <span class="check-desc">${esc(
+                    (tg.description || '').trim() || 'No description',
+                  )}</span>
+                </span>
+              </label>`;
+            })
+            .join('')
+        : '<p class="muted small">No talkgroups match that search.</p>';
+      count.textContent = String(selected.size);
+      drawMode();
+    }
+
+    async function loadTalkgroups() {
+      if (!systemId) {
+        talkgroups = [];
+        drawTalkgroups();
+        return;
+      }
+      list.innerHTML =
+        '<div class="spinner" role="status" aria-label="Loading talkgroups"></div>';
+      try {
+        talkgroups = await getTalkgroups(systemId);
+      } catch (loadError) {
+        talkgroups = [];
+        list.innerHTML = `<p class="form-error">${esc(
+          loadError.message || "Couldn't load talkgroups.",
+        )}</p>`;
+        return;
+      }
+      if (!list.isConnected) return;
+      drawTalkgroups();
+    }
+
+    modeSelect.addEventListener('change', () => {
+      mode = modeSelect.value;
+      error.dataset.validation = '';
+      drawMode();
+    });
+    systemSelect.addEventListener('change', () => {
+      systemId = systemSelect.value;
+      selected = new Map();
+      favoriteSelect.value = '';
+      error.dataset.validation = '';
+      drawTalkgroups();
+      loadTalkgroups();
+    });
+    favoriteSelect.addEventListener('change', () => {
+      favoriteIndex = favoriteSelect.value;
+      const favorite = accountFavorites[Number(favoriteIndex)];
+      if (!favorite) return;
+      const changed = favorite.systemId !== systemId;
+      systemId = favorite.systemId;
+      systemSelect.value = systemId;
+      selected = new Map(
+        favorite.talkgroups.map((tg) => [
+          tg.id,
+          { id: tg.id, name: tg.name },
+        ]),
+      );
+      favoriteSelect.value = favoriteIndex;
+      error.dataset.validation = '';
+      if (changed) {
+        talkgroups = [];
+        drawTalkgroups();
+        loadTalkgroups();
+      } else {
+        drawTalkgroups();
+      }
+    });
+    filterInput.addEventListener('input', () => {
+      filter = filterInput.value;
+      drawTalkgroups();
+    });
+    clear.addEventListener('click', () => {
+      selected.clear();
+      error.dataset.validation = '';
+      drawTalkgroups();
+    });
+    list.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('[data-rule-tg]');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.ruleTg);
+      if (checkbox.checked) {
+        const tg = talkgroups.find((item) => Number(item.id) === id);
+        selected.set(id, { id, name: tg ? tg.name : `Talkgroup ${id}` });
+      } else {
+        selected.delete(id);
+      }
+      error.dataset.validation = '';
+      drawTalkgroups();
+    });
+
+    drawMode();
+    if (systemId) loadTalkgroups();
+
+    return new Promise((resolve) => {
+      let answered = false;
+      const finish = (value) => {
+        if (answered) return;
+        answered = true;
+        resolve(value);
+      };
+      showModal({
+        title: rule ? 'Edit Rule' : 'New Rule',
+        body,
+        wide: true,
+        onClose: () => finish(null),
+        actions: [
+          {
+            label: 'Cancel',
+            onClick: (close) => {
+              finish(null);
+              close();
+            },
+          },
+          ...(rule
+            ? [
+                {
+                  label: 'Delete',
+                  kind: 'danger',
+                  onClick: async (close) => {
+                    if (
+                      !(await confirmDialog(
+                        `Delete ${rule.name}?`,
+                        'This rule will stop matching calls.',
+                        { confirmLabel: 'Delete', danger: true },
+                      ))
+                    ) {
+                      return;
+                    }
+                    const next = state.notifications.rules.filter(
+                      (item) => item.id !== rule.id,
+                    );
+                    try {
+                      const data = await api('/api/notifications/rules', {
+                        method: 'PUT',
+                        body: { rules: next },
+                      });
+                      state.notifications = data;
+                      finish(true);
+                      close();
+                      toast('Rule deleted.');
+                      render();
+                    } catch (deleteError) {
+                      error.dataset.validation = '1';
+                      error.textContent =
+                        deleteError.message || "Couldn't delete that rule.";
+                    }
+                  },
+                },
+              ]
+            : []),
+          {
+            label: 'Save',
+            kind: 'primary',
+            onClick: async (close) => {
+              const chosenKeywords = keywords.value
+                .split(',')
+                .map((value) => value.trim())
+                .filter((value) => value.replaceAll('*', '').trim());
+              const chosenName =
+                name.value.trim() ||
+                [...selected.values()]
+                  .map((talkgroup) => talkgroup.name)
+                  .join(', ')
+                  .slice(0, 100);
+              if (!systemId) {
+                error.dataset.validation = '1';
+                error.textContent = 'Choose a system.';
+                return;
+              }
+              if (selected.size === 0) {
+                error.dataset.validation = '1';
+                error.textContent = 'Choose at least one talkgroup.';
+                return;
+              }
+              if (mode === 'keywords' && chosenKeywords.length === 0) {
+                error.dataset.validation = '1';
+                error.textContent = 'Enter at least one keyword.';
+                return;
+              }
+              const nextRule = {
+                id: rule?.id || newRuleId(),
+                name: chosenName.slice(0, 100),
+                enabled: rule?.enabled ?? true,
+                systemId,
+                talkgroups: [...selected.values()],
+                mode,
+                keywords: mode === 'keywords' ? chosenKeywords : [],
+              };
+              const next = [...(state.notifications.rules || [])];
+              const index = next.findIndex((item) => item.id === nextRule.id);
+              if (index >= 0) next[index] = nextRule;
+              else next.push(nextRule);
+              try {
+                const data = await api('/api/notifications/rules', {
+                  method: 'PUT',
+                  body: { rules: next },
+                });
+                state.notifications = data;
+                finish(true);
+                close();
+                toast(rule ? 'Rule saved.' : 'Rule added.');
+                render();
+              } catch (saveError) {
+                error.dataset.validation = '1';
+                error.textContent =
+                  saveError.message || "Couldn't save that rule.";
+              }
+            },
+          },
+        ],
+      });
+    });
+  }
+
   // ------------------------------------------------------------------- Info
 
   function viewInfo(root) {
@@ -2773,11 +3584,11 @@
       </div>
       <div class="section stack">
         <p>Listen to live calls, search transcripts, review historical calls,
-          and keep favorites. Push notifications stay in the mobile app.</p>
-        <p class="muted small">Favorites are saved in this browser when logged
-          out, or saved to your account when logged in. Favorites can be
-          imported and exported to move between accounts, browsers, or
-          Clearcut Mobile.</p>
+          keep favorites, and get web push notifications.</p>
+        <p class="muted small">Favorites and notification rules are saved to
+          your account when logged in. Favorites also work in this browser
+          when logged out, with import and export. On iPhone and iPad,
+          notifications require adding Clearcut to the Home Screen.</p>
       </div>
       <div class="section stack">
         <h2>Links</h2>
@@ -3365,6 +4176,7 @@
   }
 
   async function boot() {
+    registerServiceWorker().catch(() => {});
     $('#account-button').addEventListener('click', onAccountButton);
     $('#menu-button').addEventListener('click', () => {
       setMenu(!$('#nav').classList.contains('open'));

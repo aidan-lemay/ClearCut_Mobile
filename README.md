@@ -2,7 +2,7 @@
 
 An Android app for listening to radio systems on [Clearcut](https://clearcutradio.app): live calls, transcripts, favorites, and optional push notifications for the calls you care about.
 
-A lightweight browser companion with the same core features, local or account favorites, and import/export lives in [companion](companion/README.md).
+A lightweight browser companion with the same core features, local or account favorites, Web Push notifications, and import/export lives in [companion](companion/README.md).
 
 Feature requests and bugs are tracked in [GitHub issues](https://github.com/aidan-lemay/ClearCut_Mobile/issues).
 

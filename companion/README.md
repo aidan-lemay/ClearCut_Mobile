@@ -1,7 +1,8 @@
 # Clearcut Web
 
 **BLUF:** This is a self-hosted web companion for Clearcut Mobile. Run it in
-Docker Compose behind nginx. It has no build step and no npm dependencies.
+Docker Compose behind nginx. It has no frontend build step and one server
+dependency, `web-push`.
 
 ## Capabilities
 
@@ -12,7 +13,8 @@ Docker Compose behind nginx. It has no build step and no npm dependencies.
   between browsers, accounts, and Clearcut Mobile.
 - Search historical calls by system, talkgroup, time range, and keyword.
 - Set a start page, add hidden systems, and back up settings.
-- Push notifications are not included.
+- Web Push notifications with account-wide rules. One device receives at a
+  time, and enabling on another device switches delivery.
 
 ## Deploy with Docker Compose
 
@@ -59,6 +61,8 @@ services:
       # COOKIE_SECURE: "1"
       # Set to 0 to turn account creation off.
       # ALLOW_REGISTRATION: "0"
+      # Web Push contact for VAPID.
+      # VAPID_SUBJECT: "mailto:you@example.com"
 
 volumes:
   clearcut-web-data:
@@ -159,13 +163,14 @@ Edit the environment values in your Compose file, then run
 | --- | --- | --- |
 | `PORT` | `8081` | HTTP port |
 | `HOST` | `0.0.0.0` | Listen address |
-| `DATA_DIR` | `./data` or `/data` | Account and favorites storage |
+| `DATA_DIR` | `./data` or `/data` | Accounts, favorites, rules, and push data |
 | `SESSION_DAYS` | `30` | Login lifetime |
 | `ALLOW_REGISTRATION` | `1` | Set to `0` to close signups |
 | `COOKIE_SECURE` | `auto` | `1` forces secure cookies; `0` never |
 | `TRUST_PROXY` | `0` | Set to `1` behind nginx |
 | `CORRECTIONS_URL` | relay corrections URL | Empty turns corrections off |
 | `ADMIN_SOCKET` | `$DATA_DIR/admin.sock` | Admin CLI socket; `off` disables it |
+| `VAPID_SUBJECT` | `mailto:admin@localhost` | Web Push contact; use your address or site URL |
 
 ## Manage accounts
 
@@ -176,8 +181,8 @@ The socket is not reachable over the network.
 | --- | --- |
 | `node admin.js list` | List users, creation dates, favorites, and sessions |
 | `node admin.js search <text>` | Search usernames and IDs |
-| `node admin.js passwd <username\|id>` | Set a password and sign out all sessions |
-| `node admin.js delete <username\|id>` | Delete the user, favorites, and sessions |
+| `node admin.js passwd <username\|id>` | Set a password, sign out sessions, and remove notification devices |
+| `node admin.js delete <username\|id>` | Delete the user, favorites, sessions, rules, and devices |
 
 Delete asks for confirmation. Add `--yes` to skip it. Passwords use a hidden
 prompt; `--password-stdin` reads one from stdin for scripts.
@@ -200,13 +205,47 @@ docker exec -it clearcut-companion node admin.js passwd aidan
 
 The admin socket is created at `/data/admin.sock` with mode `0600`. Set
 `ADMIN_SOCKET=off` to disable it. A password reset signs the user out
-everywhere.
+everywhere and removes their notification devices. Rules and favorites stay.
+
+## Web Push Notifications
+
+Notifications use the browser's standard Web Push service. They do not need a
+Firebase account, a service-account key, or an Apple Developer account.
+
+Supported browsers:
+
+- Chrome, Chromium, and Edge on desktop and Android.
+- Firefox on desktop and Android.
+- Safari on macOS.
+- Safari on iPhone and iPad 16.4 or later, after adding Clearcut to the Home
+  Screen. A regular Safari tab cannot receive push.
+
+The server generates a VAPID key pair on first start and stores it in
+`companion.json`. This identifies the server to the push service. Set
+`VAPID_SUBJECT` to a contact address or site URL; the default is only a
+placeholder.
+
+How it works:
+
+1. Sign in and open **Notifications**.
+2. Select **Start on this Device** and allow notifications.
+3. Add alert rules. Rules belong to the account and appear on every device.
+4. Only one device is active at a time. Starting on another device switches
+   delivery to it. Other devices remain listed and can be removed.
+
+Requirement: HTTPS, or localhost for testing. The browser's push service may
+be unreachable on a restricted network.
+
+Custom sounds, Android notification channels, and Do Not Disturb categories
+are not available through Web Push. The phone's notification settings control
+those.
 
 ## Run without Docker
 
 Use Node 20 or newer. From this folder:
 
 ```sh
+npm ci
 node server.js
 ```
 
@@ -214,8 +253,9 @@ Open <http://localhost:8081>. Data is written to `data/companion.json`.
 
 ## Back up and restore
 
-Back up the account and favorites file. Replace `clearcut-companion` with your
-container name if different.
+Back up the account data file. It includes favorites, rules, devices, and the
+VAPID keys. Losing the VAPID private key breaks existing push subscriptions.
+Replace `clearcut-companion` with your container name if different.
 
 ```sh
 docker cp clearcut-companion:/data/companion.json ./companion-backup.json
@@ -234,17 +274,25 @@ docker start clearcut-companion
 - Passwords use scrypt. Session tokens are random, stored hashed, and sent in
   an HttpOnly `SameSite=Lax` cookie.
 - State-changing requests check the `Origin` header.
-- The server uses only Node built-ins. Accounts, sessions, and favorites live
-  in one JSON file.
+- The server uses Node built-ins plus `web-push`. Accounts, sessions,
+  favorites, notification rules, push subscriptions, and VAPID keys live in
+  one JSON file.
 - The server proxies Clearcut API and audio requests because
   `clearcutradio.app` does not send CORS headers.
+- Push delivery goes only to the account's active device. Web Push is
+  standards-based; the browser's push service handles the last hop.
 - The admin socket is local to the container and mode `0600`. It is not
   proxied by nginx.
-- Keep `companion.json` private. It contains password hashes and sessions.
+- Keep `companion.json` private. It contains password hashes, sessions, push
+  endpoints, and the VAPID private key.
 
 ## Limits
 
-- No push notifications. Use the mobile app for those.
+- On iOS, Web Push requires adding the site to the Home Screen. There is no
+  push inside a normal Safari tab.
+- One notification device per account is active at a time.
+- Web Push cannot use per-rule custom sounds, Android channels, or Do Not
+  Disturb overrides.
 - There is no self-service password reset. An administrator resets passwords
   with `node admin.js passwd`.
 - Transcript corrections are queued in the browser when the relay is

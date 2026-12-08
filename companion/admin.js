@@ -317,7 +317,10 @@ async function main() {
     );
     console.log(
       `Password changed for ${data.user.username}. ` +
-        `Signed out ${data.revoked} session(s).`,
+        `Signed out ${data.revoked} session(s).` +
+        (data.devices
+          ? ` Removed ${data.devices} notification device(s).`
+          : ''),
     );
     return;
   }

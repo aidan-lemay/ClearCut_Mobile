@@ -8,6 +8,7 @@ const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 64;
 const SALT_BYTES = 16;
 const MAX_SESSIONS_PER_USER = 10;
+const MAX_SUBSCRIPTIONS_PER_USER = 10;
 
 function randomId(bytes = 18) {
   return crypto.randomBytes(bytes).toString('base64url');
@@ -52,18 +53,37 @@ function publicUser(user) {
   };
 }
 
+function publicSubscription(subscription, activeId) {
+  return {
+    id: subscription.id,
+    label: subscription.label,
+    createdAt: subscription.createdAt,
+    updatedAt: subscription.updatedAt,
+    lastPushAt: subscription.lastPushAt || null,
+    active: subscription.id === activeId,
+  };
+}
+
 /** Users, sessions and favorites, kept in one small JSON file. */
 class Store {
   constructor(dir) {
     this.dir = dir;
     this.file = path.join(dir, 'companion.json');
-    this.data = { version: 1, users: [], sessions: {}, favorites: {} };
+    this.data = {
+      version: 1,
+      users: [],
+      sessions: {},
+      favorites: {},
+      notifications: {},
+      vapid: null,
+    };
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       fs.chmodSync(dir, 0o700);
     } catch {
       // A bind mount may not allow changing its permissions.
     }
+    this.saveTimer = null;
     this.load();
     this.pruneSessions();
     this.save();
@@ -86,16 +106,44 @@ class Store {
       users: parsed.users,
       sessions: parsed.sessions || {},
       favorites: parsed.favorites || {},
+      notifications:
+        parsed.notifications && typeof parsed.notifications === 'object'
+          ? parsed.notifications
+          : {},
+      vapid:
+        parsed.vapid &&
+        typeof parsed.vapid.publicKey === 'string' &&
+        typeof parsed.vapid.privateKey === 'string'
+          ? parsed.vapid
+          : null,
     };
   }
 
   /** Writes atomically, so a crash can't leave a half-written file. */
   save() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     const temporary = `${this.file}.tmp`;
     fs.writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, {
       mode: 0o600,
     });
     fs.renameSync(temporary, this.file);
+  }
+
+  /** Saves later, so rapid push timestamps aren't one write each. */
+  scheduleSave(delay = 2000) {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.save();
+    }, delay);
+    this.saveTimer.unref?.();
+  }
+
+  flush() {
+    if (this.saveTimer) this.save();
   }
 
   pruneSessions(now = Date.now()) {
@@ -169,6 +217,7 @@ class Store {
     ).length;
     this.data.users = this.data.users.filter((item) => item.id !== user.id);
     delete this.data.favorites[user.id];
+    delete this.data.notifications[user.id];
     for (const [key, session] of Object.entries(this.data.sessions)) {
       if (session && session.userId === user.id) delete this.data.sessions[key];
     }
@@ -190,8 +239,161 @@ class Store {
         revoked += 1;
       }
     }
+    const state = this.notificationState(user.id, true);
+    const devices = state.subscriptions.length;
+    state.subscriptions = [];
+    state.activeSubscriptionId = null;
     this.save();
-    return { user: publicUser(user), revoked };
+    return { user: publicUser(user), revoked, devices };
+  }
+
+  getVapid() {
+    return this.data.vapid;
+  }
+
+  setVapid(vapid) {
+    this.data.vapid = vapid;
+    this.save();
+  }
+
+  notificationState(userId, create = false) {
+    let state = this.data.notifications[userId];
+    if (!state || typeof state !== 'object') {
+      if (!create) {
+        return { rules: [], subscriptions: [], activeSubscriptionId: null };
+      }
+      state = { rules: [], subscriptions: [], activeSubscriptionId: null };
+      this.data.notifications[userId] = state;
+    }
+    if (!Array.isArray(state.rules)) state.rules = [];
+    if (!Array.isArray(state.subscriptions)) state.subscriptions = [];
+    if (typeof state.activeSubscriptionId !== 'string') {
+      state.activeSubscriptionId = null;
+    }
+    return state;
+  }
+
+  rulesFor(userId) {
+    return this.notificationState(userId).rules;
+  }
+
+  setRules(userId, rules) {
+    const state = this.notificationState(userId, true);
+    state.rules = rules;
+    this.save();
+  }
+
+  subscriptionsFor(userId) {
+    return this.notificationState(userId).subscriptions;
+  }
+
+  publicSubscriptionsFor(userId) {
+    const state = this.notificationState(userId);
+    return state.subscriptions.map((subscription) =>
+      publicSubscription(subscription, state.activeSubscriptionId),
+    );
+  }
+
+  /**
+   * Adds or refreshes this browser's subscription and makes it the one active
+   * device. A subscription endpoint belongs to one account at a time, so
+   * signing into another account in the same browser moves it.
+   */
+  addSubscription(userId, subscription, label) {
+    const now = new Date().toISOString();
+    const state = this.notificationState(userId, true);
+    let stored = state.subscriptions.find(
+      (item) => item.endpoint === subscription.endpoint,
+    );
+    if (!stored && state.subscriptions.length >= MAX_SUBSCRIPTIONS_PER_USER) {
+      return null;
+    }
+
+    // A browser subscription belongs to one account at a time.
+    for (const [otherId, other] of Object.entries(this.data.notifications)) {
+      if (otherId === userId) continue;
+      if (!other || !Array.isArray(other.subscriptions)) continue;
+      other.subscriptions = other.subscriptions.filter(
+        (item) => item.endpoint !== subscription.endpoint,
+      );
+      if (
+        other.activeSubscriptionId &&
+        !other.subscriptions.some(
+          (item) => item.id === other.activeSubscriptionId,
+        )
+      ) {
+        other.activeSubscriptionId = null;
+      }
+    }
+
+    if (!stored) {
+      stored = {
+        id: `s${randomId(12)}`,
+        endpoint: subscription.endpoint,
+        keys: {
+          p256dh: subscription.keys.p256dh,
+          auth: subscription.keys.auth,
+        },
+        label,
+        createdAt: now,
+        updatedAt: now,
+        lastPushAt: null,
+      };
+      state.subscriptions.push(stored);
+    } else {
+      stored.keys = {
+        p256dh: subscription.keys.p256dh,
+        auth: subscription.keys.auth,
+      };
+      stored.label = label;
+      stored.updatedAt = now;
+      stored.lastPushAt = null;
+    }
+    state.activeSubscriptionId = stored.id;
+    this.save();
+    return publicSubscription(stored, state.activeSubscriptionId);
+  }
+
+  setActiveSubscription(userId, id) {
+    const state = this.notificationState(userId);
+    const subscription = state.subscriptions.find((item) => item.id === id);
+    if (!subscription) return null;
+    state.activeSubscriptionId = subscription.id;
+    this.save();
+    return publicSubscription(subscription, state.activeSubscriptionId);
+  }
+
+  removeSubscription(userId, id) {
+    const state = this.notificationState(userId);
+    const before = state.subscriptions.length;
+    state.subscriptions = state.subscriptions.filter((item) => item.id !== id);
+    if (state.subscriptions.length === before) return false;
+    if (state.activeSubscriptionId === id) state.activeSubscriptionId = null;
+    this.save();
+    return true;
+  }
+
+  markSubscriptionResult(userId, id, { pushedAt = null, error = null } = {}) {
+    const state = this.notificationState(userId);
+    const subscription = state.subscriptions.find((item) => item.id === id);
+    if (!subscription) return;
+    if (pushedAt) subscription.lastPushAt = pushedAt;
+    if (error !== undefined) subscription.lastError = error;
+    this.scheduleSave();
+  }
+
+  /** Every account's active subscription, for the notification watcher. */
+  activeSubscriptions() {
+    const active = [];
+    for (const [userId, state] of Object.entries(this.data.notifications)) {
+      if (!state || !state.activeSubscriptionId) continue;
+      if (!Array.isArray(state.subscriptions)) continue;
+      const subscription = state.subscriptions.find(
+        (item) => item.id === state.activeSubscriptionId,
+      );
+      if (subscription) active.push({ userId, subscription });
+    }
+    return active;
   }
 
   /** Returns null if the name is taken. */

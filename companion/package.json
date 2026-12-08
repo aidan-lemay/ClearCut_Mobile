@@ -10,5 +10,8 @@
   "scripts": {
     "start": "node server.js",
     "admin": "node admin.js"
+  },
+  "dependencies": {
+    "web-push": "4.0.0"
   }
 }
