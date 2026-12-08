@@ -236,6 +236,14 @@ How it works:
 Requirement: HTTPS, or localhost for testing. The browser's push service may
 be unreachable on a restricted network.
 
+If iPhone or iPad says Web Push is not available:
+
+1. Update to iOS or iPadOS 16.4 or later.
+2. Open Clearcut in Safari and use **Share > Add to Home Screen**.
+3. Open Clearcut from the new Home Screen icon, not from a Safari tab.
+4. If the icon was added before this release, remove it and add it again so
+   it opens as a standalone web app instead of a bookmark.
+
 Custom sounds, Android notification channels, and Do Not Disturb categories
 are not available through Web Push. The phone's notification settings control
 those.
