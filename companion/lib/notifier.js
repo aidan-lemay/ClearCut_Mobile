@@ -342,6 +342,9 @@ function createNotifier({
       });
       return { ok: true };
     }
+    console.error(
+      `Notifications: test push failed: ${result.statusCode} ${result.message}`,
+    );
     if (result.gone) {
       store.removeSubscription(userId, active.subscription.id);
       refresh();
@@ -349,7 +352,8 @@ function createNotifier({
     return {
       error: result.gone
         ? 'This device is no longer subscribed. Enable notifications again.'
-        : 'The push service did not accept the test notification.',
+        : `The push service rejected the test: ${result.statusCode} ` +
+          `${result.message}`,
     };
   }
 

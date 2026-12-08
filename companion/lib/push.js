@@ -61,11 +61,27 @@ function normalizeSubscription(value) {
   };
 }
 
+const DEFAULT_VAPID_SUBJECT = 'mailto:clearcutfeedback@aidanlemay.com';
+
 function vapidSubject() {
-  const subject = process.env.VAPID_SUBJECT || 'mailto:admin@localhost';
-  return /^(mailto:|https:\/\/)/i.test(subject)
-    ? subject
-    : 'mailto:admin@localhost';
+  const subject = (process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
+  if (!/^(mailto:|https:\/\/)/i.test(subject)) {
+    return DEFAULT_VAPID_SUBJECT;
+  }
+  // Apple rejects localhost and .local subjects with 403 BadJwtToken, which
+  // would silently break every iOS subscription.
+  if (
+    /^mailto:[^@]+@localhost$/i.test(subject) ||
+    /^https:\/\/localhost(?:[:/]|$)/i.test(subject) ||
+    /\.local(?:[:/]|$)/i.test(subject)
+  ) {
+    console.warn(
+      'VAPID_SUBJECT must not use localhost or .local with Apple Web Push; ' +
+        `using ${DEFAULT_VAPID_SUBJECT}.`,
+    );
+    return DEFAULT_VAPID_SUBJECT;
+  }
+  return subject;
 }
 
 function createPush(store) {
@@ -75,6 +91,7 @@ function createPush(store) {
     store.setVapid(vapid);
   }
   const subject = vapidSubject();
+  console.log(`Web Push subject: ${subject}`);
   const details = {
     subject,
     publicKey: vapid.publicKey,

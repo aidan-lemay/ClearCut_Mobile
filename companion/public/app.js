@@ -5,6 +5,11 @@
   const SYSTEM_ID = /^[A-Za-z0-9._-]{1,100}$/;
   const MAX_FAVORITES = 200;
   const MAX_TALKGROUPS = 100;
+  const MAX_RULES = 50;
+  const MAX_RULE_SYSTEMS = 10;
+  const MAX_RULE_TALKGROUPS = 1000;
+  const MAX_RULE_KEYWORDS = 50;
+  const RULE_ID = /^[A-Za-z0-9._:-]{8,100}$/;
   const BACKUP_FORMAT = 'clearcut_mobile';
   const BACKUP_VERSION = 1;
 
@@ -1015,16 +1020,6 @@
         message: 'Notifications need HTTPS or localhost.',
       };
     }
-    if (
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window) ||
-      !('Notification' in window)
-    ) {
-      return {
-        ok: false,
-        message: 'This browser does not support web push notifications.',
-      };
-    }
     const ua = navigator.userAgent;
     const ios =
       /iPad|iPhone|iPod/.test(ua) ||
@@ -1037,8 +1032,42 @@
         ok: false,
         ios: true,
         message:
-          'On iPhone and iPad, add Clearcut to the Home Screen first. ' +
-          'Tap Share, choose Add to Home Screen, then open it from the icon.',
+          'On iPhone and iPad, Web Push only works from the Home Screen. ' +
+          'Open Clearcut in Safari, tap Share, choose Add to Home Screen, ' +
+          'then open it from the new icon. If it is already there, remove ' +
+          'it and add it again so it opens as a standalone web app.',
+      };
+    }
+    if (
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      if (ios) {
+        const version = ua.match(/OS (\d+)_(\d+)/);
+        const major = version ? Number(version[1]) : 0;
+        const minor = version ? Number(version[2]) : 0;
+        if (major > 0 && (major < 16 || (major === 16 && minor < 4))) {
+          return {
+            ok: false,
+            ios: true,
+            message:
+              'Web Push on iPhone and iPad needs iOS 16.4 or later. ' +
+              'Update iOS, then open Clearcut from the Home Screen icon.',
+          };
+        }
+        return {
+          ok: false,
+          ios: true,
+          message:
+            'Web Push needs iOS 16.4 or later and a Home Screen web app. ' +
+            'Update iOS if needed, then remove and re-add Clearcut from ' +
+            'Safari and open it from the Home Screen icon.',
+        };
+      }
+      return {
+        ok: false,
+        message: 'This browser does not support web push notifications.',
       };
     }
     return { ok: true, ios, standalone };
@@ -1371,7 +1400,9 @@
           ? 'This is a favorites backup. Use Import Favorites for it.'
           : doc.kind === 'settings'
             ? 'This is a settings backup. Use Import Settings for it.'
-            : "This backup can't be imported here.",
+            : doc.kind === 'alertRules'
+              ? 'This is an alert rules backup. Use Import Mobile Rules for it.'
+              : "This backup can't be imported here.",
       );
     }
     if (!Number.isInteger(doc.version) || doc.version > BACKUP_VERSION) {
@@ -1498,6 +1529,247 @@
     storage.set('startPage', state.startPage);
     render();
     toast('Settings imported.');
+  }
+
+  function normalizeImportedRules(value) {
+    if (!Array.isArray(value)) {
+      throw new Error('The alert rules in this file are damaged.');
+    }
+    if (value.length > MAX_RULES) {
+      throw new Error(`Keep at most ${MAX_RULES} rules.`);
+    }
+    const rules = [];
+    const usedIds = new Set();
+    for (const raw of value) {
+      if (!raw || typeof raw !== 'object') {
+        throw new Error('One of the alert rules in this file is damaged.');
+      }
+      const systemId = raw.systemId;
+      if (typeof systemId !== 'string' || !SYSTEM_ID.test(systemId)) {
+        throw new Error('One of the alert rules has an invalid system.');
+      }
+      const mode = raw.mode;
+      if (!['all', 'transcripts', 'keywords'].includes(mode)) {
+        throw new Error('One of the alert rules has an unknown mode.');
+      }
+      if (
+        !Array.isArray(raw.talkgroups) ||
+        raw.talkgroups.length === 0 ||
+        raw.talkgroups.length > MAX_RULE_TALKGROUPS
+      ) {
+        throw new Error('One of the alert rules has an invalid talkgroup list.');
+      }
+      const talkgroups = [];
+      const seenTalkgroups = new Set();
+      for (const talkgroup of raw.talkgroups) {
+        if (
+          !talkgroup ||
+          typeof talkgroup !== 'object' ||
+          !Number.isInteger(talkgroup.id)
+        ) {
+          throw new Error('One of the alert rules has an invalid talkgroup.');
+        }
+        if (seenTalkgroups.has(talkgroup.id)) continue;
+        seenTalkgroups.add(talkgroup.id);
+        talkgroups.push({
+          id: talkgroup.id,
+          name:
+            typeof talkgroup.name === 'string' && talkgroup.name.trim()
+              ? talkgroup.name.trim().slice(0, 200)
+              : `Talkgroup ${talkgroup.id}`,
+        });
+      }
+      if (talkgroups.length > MAX_RULE_TALKGROUPS) {
+        throw new Error(`Keep at most ${MAX_RULE_TALKGROUPS} talkgroups per rule.`);
+      }
+
+      const keywords = [];
+      const seenKeywords = new Set();
+      if (Array.isArray(raw.keywords)) {
+        if (raw.keywords.length > MAX_RULE_KEYWORDS) {
+          throw new Error(`Keep at most ${MAX_RULE_KEYWORDS} keywords per rule.`);
+        }
+        for (const keyword of raw.keywords) {
+          if (typeof keyword !== 'string' || keyword.length > 100) {
+            throw new Error('One of the alert rules has an invalid keyword.');
+          }
+          const trimmed = keyword.trim();
+          const key = trimmed.toLowerCase();
+          if (
+            trimmed.replaceAll('*', '').trim() &&
+            !seenKeywords.has(key)
+          ) {
+            seenKeywords.add(key);
+            keywords.push(trimmed);
+          }
+        }
+      }
+      if (mode === 'keywords' && keywords.length === 0) {
+        throw new Error('One of the alert rules has no keywords.');
+      }
+
+      let name =
+        typeof raw.name === 'string' ? raw.name.trim().slice(0, 100) : '';
+      if (!name) {
+        name = talkgroups.map((talkgroup) => talkgroup.name).join(', ').slice(0, 100);
+      }
+      if (!name) name = 'Imported rule';
+
+      let id =
+        typeof raw.id === 'string' && RULE_ID.test(raw.id)
+          ? raw.id
+          : newRuleId();
+      while (usedIds.has(id)) id = newRuleId();
+      usedIds.add(id);
+
+      rules.push({
+        id,
+        name,
+        enabled: raw.enabled !== false,
+        systemId,
+        talkgroups,
+        mode,
+        keywords,
+      });
+    }
+    return rules;
+  }
+
+  function ruleSignature(rule) {
+    const talkgroups = [...new Set(rule.talkgroups.map((tg) => tg.id))]
+      .sort((a, b) => a - b)
+      .join(',');
+    const keywords = [...new Set(rule.keywords.map((keyword) =>
+      keyword.trim().toLowerCase(),
+    ))]
+      .sort()
+      .join('\u0001');
+    return [
+      rule.name,
+      rule.systemId,
+      talkgroups,
+      rule.mode,
+      keywords,
+    ].join('\u0002');
+  }
+
+  function mergeImportedRules(current, incoming, replace) {
+    const next = replace ? incoming : current.slice();
+    let added = 0;
+    let skipped = 0;
+
+    if (replace) {
+      const usedIds = new Set();
+      for (const rule of next) {
+        while (usedIds.has(rule.id)) rule.id = newRuleId();
+        usedIds.add(rule.id);
+      }
+      added = next.length;
+    } else {
+      const byId = new Map(current.map((rule) => [rule.id, rule]));
+      const usedIds = new Set(current.map((rule) => rule.id));
+      const seen = new Set(current.map(ruleSignature));
+      const addedRules = [];
+      for (const rule of incoming) {
+        const sameId = byId.get(rule.id);
+        if (sameId) {
+          if (ruleSignature(sameId) === ruleSignature(rule)) {
+            skipped += 1;
+            continue;
+          }
+          while (usedIds.has(rule.id)) rule.id = newRuleId();
+        }
+        const signature = ruleSignature(rule);
+        if (seen.has(signature)) {
+          skipped += 1;
+          continue;
+        }
+        while (usedIds.has(rule.id)) rule.id = newRuleId();
+        usedIds.add(rule.id);
+        seen.add(signature);
+        addedRules.push(rule);
+        added += 1;
+      }
+      next.push(...addedRules);
+    }
+
+    if (next.length > MAX_RULES) {
+      throw new Error(`Keep at most ${MAX_RULES} rules.`);
+    }
+    const systems = new Set(next.map((rule) => rule.systemId));
+    if (systems.size > MAX_RULE_SYSTEMS) {
+      throw new Error(`Rules can cover at most ${MAX_RULE_SYSTEMS} systems.`);
+    }
+    return { rules: next, added, skipped };
+  }
+
+  async function importMobileAlertRules() {
+    const file = await pickFile();
+    if (!file) return;
+    let incoming;
+    try {
+      const doc = readBackupDoc(await file.text(), 'alertRules');
+      if (!Array.isArray(doc.rules) || doc.rules.length === 0) {
+        throw new Error('That file has no alert rules.');
+      }
+      incoming = normalizeImportedRules(doc.rules);
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    const current = state.notifications?.rules || [];
+    let mode = 'add';
+    if (current.length > 0) {
+      mode = await chooseImportMode(
+        'Import mobile rules',
+        `Add these ${incoming.length} alert rule` +
+          `${incoming.length === 1 ? '' : 's'} after your current rules, or ` +
+          'replace your current rules with them?',
+      );
+      if (!mode) return;
+    }
+
+    let result;
+    try {
+      result = mergeImportedRules(current, incoming, mode === 'replace');
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+    if (mode === 'add' && result.added === 0) {
+      toast('You already had everything in this file.');
+      return;
+    }
+
+    try {
+      const data = await api('/api/notifications/rules', {
+        method: 'PUT',
+        body: { rules: result.rules },
+      });
+      state.notifications = data;
+      render();
+      if (mode === 'replace') {
+        toast(
+          `Replaced your rules with ${result.added} imported rule` +
+            `${result.added === 1 ? '' : 's'}.`,
+        );
+      } else if (result.skipped > 0) {
+        toast(
+          `Imported ${result.added} rule` +
+            `${result.added === 1 ? '' : 's'}. Skipped ${result.skipped} ` +
+            'duplicate rule' +
+            `${result.skipped === 1 ? '' : 's'}.`,
+        );
+      } else {
+        toast(
+          `Imported ${result.added} rule` +
+            `${result.added === 1 ? '' : 's'}.`,
+        );
+      }
+    } catch (error) {
+      toast(error.message || "Couldn't import those rules.", 'error');
+    }
   }
 
   function listenHash(systemId, ids) {
@@ -3103,6 +3375,7 @@
       }</div>
       <div class="buttons">
         <button type="button" data-add-rule>Add Rule</button>
+        <button type="button" data-import-rules>Import Mobile Rules</button>
       </div>
     </div>`;
 
@@ -3161,6 +3434,10 @@
       }
       if (button.closest('[data-add-rule]')) {
         await openRuleEditor();
+        return;
+      }
+      if (button.closest('[data-import-rules]')) {
+        await importMobileAlertRules();
         return;
       }
       const edit = button.closest('[data-edit-rule]');
