@@ -1,9 +1,11 @@
 'use strict';
 
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
 const { Store } = require('./lib/store');
+const { createAdminServer } = require('./lib/admin');
 const { createAccounts } = require('./lib/accounts');
 const { createClearcutProxy } = require('./lib/clearcut');
 const { serveStatic } = require('./lib/static');
@@ -16,6 +18,12 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(
   process.env.DATA_DIR || path.join(__dirname, 'data'),
 );
+const ADMIN_SOCKET =
+  process.env.ADMIN_SOCKET === 'off'
+    ? ''
+    : path.resolve(
+        process.env.ADMIN_SOCKET || path.join(DATA_DIR, 'admin.sock'),
+      );
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SESSION_DAYS = Math.max(1, Number(process.env.SESSION_DAYS || 30));
 const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
@@ -47,6 +55,46 @@ const accounts = createAccounts(store, {
   secureCookie,
 });
 const clearcut = createClearcutProxy({ correctionsUrl: CORRECTIONS_URL });
+
+let adminServer = null;
+
+function startAdmin() {
+  if (!ADMIN_SOCKET) return;
+  try {
+    fs.unlinkSync(ADMIN_SOCKET);
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error(`Admin socket ${ADMIN_SOCKET}:`, error.message);
+      return;
+    }
+  }
+  adminServer = createAdminServer(store);
+  adminServer.on('error', (error) => {
+    console.error(`Admin socket ${ADMIN_SOCKET}:`, error.message);
+    adminServer = null;
+  });
+  adminServer.listen(ADMIN_SOCKET, () => {
+    try {
+      fs.chmodSync(ADMIN_SOCKET, 0o600);
+    } catch {
+      // The data directory is already owner-only.
+    }
+    console.log(`Admin: ${ADMIN_SOCKET}`);
+  });
+}
+
+function closeAdmin() {
+  if (adminServer) {
+    adminServer.close();
+    adminServer = null;
+  }
+  if (!ADMIN_SOCKET) return;
+  try {
+    fs.unlinkSync(ADMIN_SOCKET);
+  } catch {
+    // Already gone.
+  }
+}
 
 function securityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -100,6 +148,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+startAdmin();
+
 server.listen(PORT, HOST, () => {
   console.log(
     `Clearcut companion ${VERSION} listening on http://${HOST}:${PORT}`,
@@ -114,6 +164,7 @@ server.listen(PORT, HOST, () => {
 });
 
 function shutdown() {
+  closeAdmin();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();
 }

@@ -114,6 +114,86 @@ class Store {
     return this.data.users.find((user) => user.usernameKey === key) || null;
   }
 
+  /** Finds a user by exact username (any case) or exact ID. */
+  findUser(idOrName) {
+    const key = String(idOrName || '').toLowerCase();
+    return (
+      this.data.users.find(
+        (user) => user.id === idOrName || user.usernameKey === key,
+      ) || null
+    );
+  }
+
+  sessionCount(userId, now = Date.now()) {
+    return Object.values(this.data.sessions).filter(
+      (session) =>
+        session &&
+        session.userId === userId &&
+        typeof session.expiresAt === 'number' &&
+        session.expiresAt > now,
+    ).length;
+  }
+
+  userSummary(user) {
+    const favorites = this.data.favorites[user.id];
+    return {
+      ...publicUser(user),
+      favorites: Array.isArray(favorites) ? favorites.length : 0,
+      sessions: this.sessionCount(user.id),
+    };
+  }
+
+  /** Sorted by username, optionally filtered by name or ID. */
+  listUsers(query = '') {
+    const term = String(query || '').trim().toLowerCase();
+    return this.data.users
+      .filter(
+        (user) =>
+          !term ||
+          user.usernameKey.includes(term) ||
+          user.id.toLowerCase().includes(term),
+      )
+      .sort((a, b) => a.username.localeCompare(b.username))
+      .map((user) => this.userSummary(user));
+  }
+
+  /** Removes the user, their favorites, and all of their sessions. */
+  deleteUser(idOrName) {
+    const user = this.findUser(idOrName);
+    if (!user) return null;
+    const favorites = Array.isArray(this.data.favorites[user.id])
+      ? this.data.favorites[user.id].length
+      : 0;
+    const sessions = Object.values(this.data.sessions).filter(
+      (session) => session && session.userId === user.id,
+    ).length;
+    this.data.users = this.data.users.filter((item) => item.id !== user.id);
+    delete this.data.favorites[user.id];
+    for (const [key, session] of Object.entries(this.data.sessions)) {
+      if (session && session.userId === user.id) delete this.data.sessions[key];
+    }
+    this.save();
+    return { user: publicUser(user), favorites, sessions };
+  }
+
+  /** Sets a new password and signs the user out everywhere. */
+  setPassword(idOrName, password) {
+    const user = this.findUser(idOrName);
+    if (!user) return null;
+    const salt = crypto.randomBytes(SALT_BYTES).toString('hex');
+    user.salt = salt;
+    user.hash = hashPassword(password, salt);
+    let revoked = 0;
+    for (const [key, session] of Object.entries(this.data.sessions)) {
+      if (session && session.userId === user.id) {
+        delete this.data.sessions[key];
+        revoked += 1;
+      }
+    }
+    this.save();
+    return { user: publicUser(user), revoked };
+  }
+
   /** Returns null if the name is taken. */
   createUser(username, password) {
     if (this.findUserByName(username)) return null;

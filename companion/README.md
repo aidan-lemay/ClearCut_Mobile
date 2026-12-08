@@ -165,8 +165,42 @@ Edit the environment values in your Compose file, then run
 | `COOKIE_SECURE` | `auto` | `1` forces secure cookies; `0` never |
 | `TRUST_PROXY` | `0` | Set to `1` behind nginx |
 | `CORRECTIONS_URL` | relay corrections URL | Empty turns corrections off |
+| `ADMIN_SOCKET` | `$DATA_DIR/admin.sock` | Admin CLI socket; `off` disables it |
 
-There is no password reset.
+## Manage accounts
+
+The admin CLI talks to a local Unix socket. The companion must be running.
+The socket is not reachable over the network.
+
+| Command | Action |
+| --- | --- |
+| `node admin.js list` | List users, creation dates, favorites, and sessions |
+| `node admin.js search <text>` | Search usernames and IDs |
+| `node admin.js passwd <username\|id>` | Set a password and sign out all sessions |
+| `node admin.js delete <username\|id>` | Delete the user, favorites, and sessions |
+
+Delete asks for confirmation. Add `--yes` to skip it. Passwords use a hidden
+prompt; `--password-stdin` reads one from stdin for scripts.
+
+Run the commands from this folder:
+
+```sh
+node admin.js list
+node admin.js search aidan
+node admin.js passwd aidan
+node admin.js delete aidan
+```
+
+In Docker, replace `clearcut-companion` if your container has another name:
+
+```sh
+docker exec -it clearcut-companion node admin.js list
+docker exec -it clearcut-companion node admin.js passwd aidan
+```
+
+The admin socket is created at `/data/admin.sock` with mode `0600`. Set
+`ADMIN_SOCKET=off` to disable it. A password reset signs the user out
+everywhere.
 
 ## Run without Docker
 
@@ -204,12 +238,15 @@ docker start clearcut-companion
   in one JSON file.
 - The server proxies Clearcut API and audio requests because
   `clearcutradio.app` does not send CORS headers.
+- The admin socket is local to the container and mode `0600`. It is not
+  proxied by nginx.
 - Keep `companion.json` private. It contains password hashes and sessions.
 
 ## Limits
 
 - No push notifications. Use the mobile app for those.
-- No password reset. Recreate an account if a password is lost.
+- There is no self-service password reset. An administrator resets passwords
+  with `node admin.js passwd`.
 - Transcript corrections are queued in the browser when the relay is
   unreachable, then retried later.
 - Favorites saved while logged out stay in that browser's `localStorage`.
