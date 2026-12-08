@@ -1015,16 +1015,6 @@
         message: 'Notifications need HTTPS or localhost.',
       };
     }
-    if (
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window) ||
-      !('Notification' in window)
-    ) {
-      return {
-        ok: false,
-        message: 'This browser does not support web push notifications.',
-      };
-    }
     const ua = navigator.userAgent;
     const ios =
       /iPad|iPhone|iPod/.test(ua) ||
@@ -1037,8 +1027,42 @@
         ok: false,
         ios: true,
         message:
-          'On iPhone and iPad, add Clearcut to the Home Screen first. ' +
-          'Tap Share, choose Add to Home Screen, then open it from the icon.',
+          'On iPhone and iPad, Web Push only works from the Home Screen. ' +
+          'Open Clearcut in Safari, tap Share, choose Add to Home Screen, ' +
+          'then open it from the new icon. If it is already there, remove ' +
+          'it and add it again so it opens as a standalone web app.',
+      };
+    }
+    if (
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      if (ios) {
+        const version = ua.match(/OS (\d+)_(\d+)/);
+        const major = version ? Number(version[1]) : 0;
+        const minor = version ? Number(version[2]) : 0;
+        if (major > 0 && (major < 16 || (major === 16 && minor < 4))) {
+          return {
+            ok: false,
+            ios: true,
+            message:
+              'Web Push on iPhone and iPad needs iOS 16.4 or later. ' +
+              'Update iOS, then open Clearcut from the Home Screen icon.',
+          };
+        }
+        return {
+          ok: false,
+          ios: true,
+          message:
+            'Web Push needs iOS 16.4 or later and a Home Screen web app. ' +
+            'Update iOS if needed, then remove and re-add Clearcut from ' +
+            'Safari and open it from the Home Screen icon.',
+        };
+      }
+      return {
+        ok: false,
+        message: 'This browser does not support web push notifications.',
       };
     }
     return { ok: true, ios, standalone };
