@@ -56,12 +56,18 @@ function serveStatic(req, res, url, root) {
     return;
   }
 
-  const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const extension = path.extname(file).toLowerCase();
+  const type = TYPES[extension] || 'application/octet-stream';
+  // iOS Home Screen apps keep the app shell aggressively; never reuse it.
+  const noStore =
+    extension === '.html' ||
+    extension === '.js' ||
+    extension === '.css' ||
+    extension === '.webmanifest';
   res.writeHead(200, {
     'Content-Type': type,
     'Content-Length': stat.size,
-    // Always revalidate, so a deploy is picked up without a hard refresh.
-    'Cache-Control': 'no-cache',
+    'Cache-Control': noStore ? 'no-store' : 'no-cache',
   });
   if (req.method === 'HEAD') {
     res.end();
