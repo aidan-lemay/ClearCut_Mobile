@@ -170,7 +170,7 @@ Edit the environment values in your Compose file, then run
 | `TRUST_PROXY` | `0` | Set to `1` behind nginx |
 | `CORRECTIONS_URL` | relay corrections URL | Empty turns corrections off |
 | `ADMIN_SOCKET` | `$DATA_DIR/admin.sock` | Admin CLI socket; `off` disables it |
-| `VAPID_SUBJECT` | `mailto:admin@localhost` | Web Push contact; use your address or site URL |
+| `VAPID_SUBJECT` | `mailto:clearcutfeedback@aidanlemay.com` | Web Push contact; use your address or site URL |
 
 ## Manage accounts
 
@@ -222,8 +222,9 @@ Supported browsers:
 
 The server generates a VAPID key pair on first start and stores it in
 `companion.json`. This identifies the server to the push service. Set
-`VAPID_SUBJECT` to a contact address or site URL; the default is only a
-placeholder.
+`VAPID_SUBJECT` to your contact address or site URL. Apple rejects
+`localhost` and `.local` subjects, so do not use them; those values fall back
+to the project default with a warning.
 
 How it works:
 
@@ -232,6 +233,10 @@ How it works:
 3. Add alert rules. Rules belong to the account and appear on every device.
 4. Only one device is active at a time. Starting on another device switches
    delivery to it. Other devices remain listed and can be removed.
+
+Use **Import Mobile Rules** to load an **Export Alert Rules** file from
+Clearcut Mobile. Rules are added after your current ones, or replace them;
+duplicate rules are skipped.
 
 Requirement: HTTPS, or localhost for testing. The browser's push service may
 be unreachable on a restricted network.
