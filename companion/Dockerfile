@@ -3,7 +3,7 @@ FROM node:24-alpine
 WORKDIR /app
 
 # No npm dependencies: the server uses only Node built-ins.
-COPY package.json server.js ./
+COPY package.json server.js admin.js ./
 COPY lib ./lib
 COPY public ./public
 
