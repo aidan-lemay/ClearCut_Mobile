@@ -2,6 +2,7 @@ import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
+import 'package:clearcut_mobile/services/apns_push.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
@@ -14,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:collection/collection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
+import 'dart:io';
 
 /* Clearcut API Paths:
 Audio: https://audio.clearcutradio.app/audio/[SYSTEM NAME]/[TGID]/[FILE NAME]
@@ -31,7 +33,16 @@ final navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final push = FirebasePushService();
+  final PushService push =
+      Platform.isIOS ? ApnsPushService() : FirebasePushService();
+  push.onTap.listen((data) {
+    final target = AlertTarget.fromPayload(jsonEncode(data));
+    if (target != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        openAlertTarget(target);
+      });
+    }
+  });
   await push.init();
   try {
     await initAlertNotifications(onTap: openAlertTarget);

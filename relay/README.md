@@ -1,9 +1,10 @@
 # Clearcut Mobile relay
 
-The relay sends push notifications to Clearcut Mobile. It keeps the always-on connections to Clearcut's live stream and checks every call and transcript against each phone's alert rules. When one matches, it sends a push through Firebase Cloud Messaging. Phones don't need their own connection, so notifications cost them almost no battery.
+The relay sends push notifications to Clearcut Mobile. It keeps the always-on connections to Clearcut's live stream and checks every call and transcript against each phone's alert rules. When one matches, it sends a push through Firebase Cloud Messaging for Android or directly through Apple Push Notification service (APNs) for iOS. Phones don't need their own connection, so notifications cost them almost no battery.
 
 ```
-Clearcut stream ──▶ relay (rules, matching) ──▶ Firebase ──▶ phones
+Clearcut stream ──▶ relay (rules, matching) ──┬──▶ Firebase ──▶ Android
+                                             └──▶ APNs ──────▶ iOS
 ```
 
 Phones connect with an access key that you make for each person. The app's alert rules, pause and unsubscribe controls all talk to the relay.
@@ -12,7 +13,8 @@ Phones connect with an access key that you make for each person. The app's alert
 
 - A Linux server with Docker and Docker Compose. These steps were written for Debian.
 - A domain name or other address your users' phones can reach, ideally with HTTPS. See [Reaching the relay](#reaching-the-relay).
-- The Firebase project that the app is built with. Push only works from the Firebase project whose config is in the app, so one Firebase project serves one build of the app.
+- The Firebase project that the Android app is built with. Push only works from the Firebase project whose config is in the app, so one Firebase project serves one build of the app.
+- An Apple Developer Program account for iOS push notifications. Free accounts cannot provision the Push Notifications capability.
 
 ## 1. Set up Firebase
 
@@ -24,6 +26,25 @@ Do this once, in a browser:
 4. Under **Project settings > Cloud Messaging**, check that **Firebase Cloud Messaging API (V1)** is enabled. It is by default on new projects.
 
 `google-services.json` is kept out of git by `android/.gitignore`. The service account key is a secret: anyone with it can send notifications to every phone using the app. Keep it on the server only.
+
+## 1a. Set up APNs for iOS
+
+iOS does not use Firebase. The relay talks to APNs directly with a token auth key. Do this once:
+
+1. In the [Apple Developer portal](https://developer.apple.com/account/resources/authkeys/list), create a key with **Apple Push Notifications service (APNs)** enabled. Download the `.p8` file once and note its **Key ID** and your **Team ID**.
+2. Save it on the server as `relay/data/apns-auth-key.p8`.
+3. Add the APNs settings to the relay's compose environment:
+
+```yaml
+environment:
+  APNS_KEY_ID: ABC123DEFG
+  APNS_TEAM_ID: TEAM123456
+  APNS_TOPIC: com.aidanlemay.clearcutmobile
+```
+
+`APNS_TOPIC` is optional and defaults to `com.aidanlemay.clearcutmobile`. The topic must match the iOS app's bundle ID.
+
+Debug iOS builds register with the APNs sandbox; release builds register with production. The relay records which one each phone used. APNs keys work for both.
 
 ## 2. Start the relay
 
@@ -38,7 +59,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The first build takes a few minutes and runs the relay's tests. The log should say `Sending pushes with Firebase project ...`. If it says pushes are only logged, the relay couldn't find `data/firebase-service-account.json`. It still runs in that state, and the app warns that the relay can't send notifications.
+The first build takes a few minutes and runs the relay's tests. The log should say what is configured, such as `Push senders: fcm+apns` or `Push senders: fcm`. A missing sender is only logged; the relay still runs, and the app warns that the relay can't send notifications for that platform.
 
 The relay listens on port 8080. To use another host port, change the left side of `"8080:8080"` in `docker-compose.yml`.
 
@@ -305,14 +326,14 @@ git pull
 docker compose up -d --build
 ```
 
-Everything the relay keeps is in `relay/data`: `keys.json`, `devices.json`, `corrections.jsonl`, `bans.json` and the Firebase key. Back up that folder to keep keys and registered phones. If `devices.json` is lost, phones re-register the next time their notification settings change or the app restarts.
+Everything the relay keeps is in `relay/data`: `keys.json`, `devices.json`, `corrections.jsonl`, `bans.json`, the Firebase key and the APNs key. Back up that folder to keep keys and registered phones. If `devices.json` is lost, phones re-register the next time their notification settings change or the app restarts.
 
 ## Security
 
 - **Access keys** are 256-bit random values. The relay stores only their SHA-256 hashes, so `keys.json` doesn't give anyone access. Each phone stays tied to the key it registered with, so one person can't change or remove another person's phone.
 - **Limits:** a key can register up to 10 phones (`RELAY_MAX_DEVICES_PER_KEY`), each with up to 50 rules covering up to 10 systems. Requests over 512 KB are refused. These stop a leaked key from making the relay open unlimited Clearcut connections. If a key leaks, revoke it.
 - **Transcript corrections** are the one thing that needs no key. See [Limits and filtering](#limits-and-filtering) and [Strikes and bans](#strikes-and-bans) for how they're protected, and set `RELAY_CLIENT_IP_HEADER` behind a proxy.
-- **The Firebase service account key** can send notifications to every phone with the app. Keep it only in `relay/data`, and restrict the folder: `chmod 700 relay/data`.
+- **The Firebase service account key and APNs key** can send notifications to your users. Keep them only in `relay/data`, and restrict the folder: `chmod 700 relay/data`.
 - **HTTPS:** the relay serves plain HTTP, so put HTTPS in front of it (see [Reaching the relay](#reaching-the-relay)) for anything beyond your home network.
 - **Logs** include phone IDs, key names, and the start of push tokens, but never access keys.
 - **The container** has no shell or other programs, only the relay itself.
@@ -326,6 +347,8 @@ All of these start with `docker compose logs relay`.
 | `pushes are only logged, not sent` | `data/firebase-service-account.json` is missing. Add it and run `docker compose restart`. |
 | `Push failed with 403` or `401` | The Firebase key is from a different project than the app's `google-services.json`, or the Cloud Messaging API is turned off. |
 | `Removing device ...: its push token is no longer valid` | That phone uninstalled the app or reset its push registration. It re-registers when the app next opens. |
+| `APNs push failed: 403` | The APNs key ID or team ID is wrong, the key was revoked, or the topic does not match the app bundle ID. |
+| iOS says the relay has no APNs key | `apns-auth-key.p8`, `APNS_KEY_ID`, or `APNS_TEAM_ID` is missing. Add them and restart. |
 | `SSE error: ... Connection closed` every couple of minutes | Normal. Clearcut drops quiet streams, and the relay reconnects. |
 | The app says the key wasn't accepted | The key was revoked or mistyped. `relay keys list` shows the keys that exist. |
 | The app says the address doesn't look like a relay | Something else answered: check the proxy or tunnel settings and Cloudflare's bot protection. `curl https://relay.example.com/healthz` should print `{"ok":true}`. |
@@ -359,8 +382,12 @@ Settings, from environment variables:
 | Variable | Default | |
 |---|---|---|
 | `RELAY_PORT` | `8080` | Port to listen on |
-| `RELAY_DATA_DIR` | `data` (`/data` in Docker) | Where keys, phones and the Firebase key are kept |
+| `RELAY_DATA_DIR` | `data` (`/data` in Docker) | Where keys, phones and push credentials are kept |
 | `FCM_CREDENTIALS` | `$RELAY_DATA_DIR/firebase-service-account.json` | The Firebase service account key |
+| `APNS_KEY_PATH` | `$RELAY_DATA_DIR/apns-auth-key.p8` | The APNs token auth key |
+| `APNS_KEY_ID` | none | The APNs key ID |
+| `APNS_TEAM_ID` | none | Your Apple Developer team ID |
+| `APNS_TOPIC` | `com.aidanlemay.clearcutmobile` | The iOS app bundle ID |
 | `RELAY_MAX_DEVICES_PER_KEY` | `10` | How many phones one access key can register |
 
 ## API
@@ -370,8 +397,8 @@ Phones use this; it's listed for troubleshooting. Every request except `/healthz
 | Request | |
 |---|---|
 | `GET /healthz` | `{"ok": true}` if the relay is running |
-| `GET /v1/status` | Checks a key. Returns the key's name and whether pushes go through Firebase (`"push": "fcm"`) or are only logged (`"log"`) |
-| `PUT /v1/devices/<id>` | Registers or updates a phone: its push token, rules, and pause |
+| `GET /v1/status` | Checks a key. Returns the key's name and configured senders, such as `"push": "fcm+apns"` |
+| `PUT /v1/devices/<id>` | Registers or updates a phone: its push token, platform (`android` or `ios`), APNs environment, rules, and pause |
 | `DELETE /v1/devices/<id>` | Unsubscribes a phone |
 | `POST /v1/devices/<id>/test` | Sends the phone a test notification |
 

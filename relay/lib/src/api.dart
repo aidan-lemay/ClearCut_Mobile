@@ -178,6 +178,17 @@ Handler buildApi(
     }
     if (body is! Map) return _error(400, 'Expected a JSON object.');
 
+    final platform = body['platform'] ?? existing?.platform ?? 'android';
+    if (platform is! String || (platform != 'android' && platform != 'ios')) {
+      return _error(400, 'platform must be android or ios.');
+    }
+    final environment =
+        body['environment'] ?? existing?.environment ?? 'production';
+    if (environment is! String ||
+        (environment != 'sandbox' && environment != 'production')) {
+      return _error(400, 'environment must be sandbox or production.');
+    }
+
     final token = body['token'];
     if (token is! String || token.isEmpty || token.length > 4096) {
       return _error(400, 'A push token is required.');
@@ -224,6 +235,8 @@ Handler buildApi(
     if (existing != null) {
       existing
         ..token = token
+        ..platform = platform
+        ..environment = environment
         ..rules = rules
         ..paused = paused
         ..pausedUntil = pausedUntil
@@ -244,6 +257,8 @@ Handler buildApi(
         id: id,
         keyId: _keyOf(request).id,
         token: token,
+        platform: platform,
+        environment: environment,
         rules: rules,
         paused: paused,
         pausedUntil: pausedUntil,
@@ -280,9 +295,12 @@ Handler buildApi(
       PushResult.sent => _json(200, {'ok': true, 'push': relay.push.kind}),
       PushResult.invalidToken => _error(
         410,
-        'Firebase rejected this phone\'s push token.',
+        'The push service rejected this phone\'s token.',
       ),
-      PushResult.failed => _error(502, 'Firebase didn\'t accept the push.'),
+      PushResult.failed => _error(
+        502,
+        'The push service didn\'t accept the push.',
+      ),
     };
   });
 

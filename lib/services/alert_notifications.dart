@@ -63,6 +63,9 @@ class AlertTarget {
 
 Future<void> initAlertNotifications(
     {void Function(AlertTarget target)? onTap}) async {
+  // iOS remote notifications are presented by the system and handled by the
+  // native APNs bridge. The local plugin is only used on Android.
+  if (defaultTargetPlatform == TargetPlatform.iOS) return;
   await _plugin.initialize(
     settings: InitializationSettings(
       android: AndroidInitializationSettings('@drawable/ic_stat_alert'),
@@ -76,12 +79,14 @@ Future<void> initAlertNotifications(
 
 /// The notification the app was opened from, if any.
 Future<AlertTarget?> launchAlertTarget() async {
+  if (defaultTargetPlatform == TargetPlatform.iOS) return null;
   final details = await _plugin.getNotificationAppLaunchDetails();
   if (details?.didNotificationLaunchApp != true) return null;
   return AlertTarget.fromPayload(details!.notificationResponse?.payload);
 }
 
 Future<bool> requestAlertPermission() async {
+  if (defaultTargetPlatform == TargetPlatform.iOS) return false;
   final android = _plugin.resolvePlatformSpecificImplementation<
       AndroidFlutterLocalNotificationsPlugin>();
   return await android?.requestNotificationsPermission() ?? false;
@@ -187,6 +192,8 @@ AndroidNotificationChannel? pickAlertChannel(
 }
 
 Future<void> showAlert(Map<String, String> data) async {
+  // iOS presents the remote alert itself.
+  if (defaultTargetPlatform == TargetPlatform.iOS) return;
   final (:title, :body, :summary) = describeAlert(data);
   final startTime = int.tryParse(data['startTime'] ?? '');
   // A call and its later transcript share an ID, so the transcript replaces

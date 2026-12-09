@@ -177,7 +177,7 @@ class FakeAudioFiles implements AudioFiles {
   }
 }
 
-class FakePush implements PushService {
+class FakePush extends PushService {
   @override
   bool available = true;
   String? token = 'push-token';

@@ -2,6 +2,7 @@
 library;
 
 export 'src/api.dart';
+export 'src/apns.dart';
 export 'src/bans.dart';
 export 'src/corrections.dart';
 export 'src/push.dart';

@@ -326,11 +326,13 @@ class _NotificationSettingsSectionState
             child: Text('Retry'),
           ),
         ),
-      if (status != null && !status.canPush)
+      if (status != null && !status.canPushFor(controller.push.platform))
         ListTile(
           leading: Icon(Icons.warning_amber, color: theme.colorScheme.error),
           title: Text('The relay can\'t send notifications yet'),
-          subtitle: Text('It has no Firebase key set up. Ask whoever runs it.'),
+          subtitle: Text(controller.push.platform == 'ios'
+              ? 'It has no APNs key set up. Ask whoever runs it.'
+              : 'It has no Firebase key set up. Ask whoever runs it.'),
         ),
       if (controller.isPaused)
         ListTile(
