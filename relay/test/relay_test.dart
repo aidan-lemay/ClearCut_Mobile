@@ -13,7 +13,12 @@ class FakePush extends PushSender {
   String get kind => 'fake';
 
   @override
-  Future<PushResult> send(String token, Map<String, String> data) async {
+  Future<PushResult> send(
+    String token,
+    Map<String, String> data, {
+    String platform = 'android',
+    String environment = 'production',
+  }) async {
     sent.add((token, data));
     return result;
   }
@@ -524,6 +529,27 @@ void main() {
       expect((await call('DELETE', device, key: alice)).$1, 200);
     });
 
+    test('an iOS phone keeps its APNs environment', () async {
+      expect(
+        (await call(
+          'PUT',
+          device,
+          key: alice,
+          body: {...setup(), 'platform': 'ios', 'environment': 'sandbox'},
+        )).$1,
+        200,
+      );
+      final registered = store.devices.values.single;
+      expect(registered.platform, 'ios');
+      expect(registered.environment, 'sandbox');
+
+      // Older app builds send no platform; the existing device keeps it.
+      expect((await call('PUT', device, key: alice, body: setup())).$1, 200);
+      final updated = store.devices.values.single;
+      expect(updated.platform, 'ios');
+      expect(updated.environment, 'sandbox');
+    });
+
     test('another key can\'t change or remove a phone', () async {
       await call('PUT', device, key: alice, body: setup());
       expect((await call('PUT', device, key: bob, body: setup())).$1, 403);
@@ -548,6 +574,14 @@ void main() {
         contains('keyword'),
       );
       expect(await refusal([]), contains('object'));
+      expect(
+        await refusal({...setup(), 'platform': 'windows'}),
+        contains('platform'),
+      );
+      expect(
+        await refusal({...setup(), 'environment': 'beta'}),
+        contains('environment'),
+      );
       expect(
         await refusal({...setup(), 'pausedUntil': 'soon'}),
         contains('pausedUntil'),

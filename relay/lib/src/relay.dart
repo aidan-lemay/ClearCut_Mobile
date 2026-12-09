@@ -263,7 +263,12 @@ class Relay {
 
   /// Sends one push, dropping the phone if its token is no longer valid.
   Future<PushResult> sendTo(Device device, Map<String, String> data) async {
-    final result = await push.send(device.token, data);
+    final result = await push.send(
+      device.token,
+      data,
+      platform: device.platform,
+      environment: device.environment,
+    );
     if (result == PushResult.invalidToken) {
       print('Removing device ${device.id}: its push token is no longer valid');
       store.devices.remove(device.id);

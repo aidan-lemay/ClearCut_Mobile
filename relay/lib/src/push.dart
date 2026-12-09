@@ -17,10 +17,60 @@ abstract class PushSender {
   /// really being sent.
   String get kind;
 
-  /// [data] values must all be strings, as FCM requires.
-  Future<PushResult> send(String token, Map<String, String> data);
+  /// [data] values must all be strings, as FCM and APNs both require.
+  Future<PushResult> send(
+    String token,
+    Map<String, String> data, {
+    String platform = 'android',
+    String environment = 'production',
+  });
 
   void close() {}
+}
+
+/// Sends Android devices through FCM and iOS devices through APNs.
+class MultiPushSender extends PushSender {
+  final PushSender? android;
+  final PushSender? ios;
+  final LogPushSender _log = LogPushSender();
+
+  MultiPushSender({this.android, this.ios});
+
+  @override
+  String get kind {
+    final kinds = [
+      if (android != null) android!.kind,
+      if (ios != null) ios!.kind,
+    ];
+    return kinds.isEmpty ? 'log' : kinds.join('+');
+  }
+
+  @override
+  Future<PushResult> send(
+    String token,
+    Map<String, String> data, {
+    String platform = 'android',
+    String environment = 'production',
+  }) {
+    final sender = platform == 'ios' ? ios : android;
+    if (sender == null) {
+      final target = platform == 'ios' ? 'APNs' : 'FCM';
+      print('No $target sender is configured for this $platform device.');
+      return _log.send(token, data);
+    }
+    return sender.send(
+      token,
+      data,
+      platform: platform,
+      environment: environment,
+    );
+  }
+
+  @override
+  void close() {
+    android?.close();
+    ios?.close();
+  }
 }
 
 /// Logs pushes instead of sending them, for when no Firebase key is set up.
@@ -29,10 +79,15 @@ class LogPushSender extends PushSender {
   String get kind => 'log';
 
   @override
-  Future<PushResult> send(String token, Map<String, String> data) async {
+  Future<PushResult> send(
+    String token,
+    Map<String, String> data, {
+    String platform = 'android',
+    String environment = 'production',
+  }) async {
     final preview = token.length > 12 ? token.substring(0, 12) : token;
     print(
-      'Push (not sent, no Firebase key) to $preview...: ${jsonEncode(data)}',
+      'Push (not sent, no push sender) to $preview...: ${jsonEncode(data)}',
     );
     return PushResult.sent;
   }
@@ -66,7 +121,12 @@ class FcmPushSender extends PushSender {
   String get kind => 'fcm';
 
   @override
-  Future<PushResult> send(String token, Map<String, String> data) async {
+  Future<PushResult> send(
+    String token,
+    Map<String, String> data, {
+    String platform = 'android',
+    String environment = 'production',
+  }) async {
     final body = jsonEncode({
       'message': {
         'token': token,

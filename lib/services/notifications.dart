@@ -166,11 +166,14 @@ class RelayException implements Exception {
 class RelayStatus {
   final String keyName;
 
-  /// 'fcm' when the relay can really send pushes.
+  /// The relay's senders, such as `fcm`, `apns`, or `fcm+apns`.
   final String push;
   RelayStatus({required this.keyName, required this.push});
 
-  bool get canPush => push == 'fcm';
+  bool canPushFor(String platform) {
+    final sender = platform == 'ios' ? 'apns' : 'fcm';
+    return push.split('+').contains(sender);
+  }
 }
 
 class RelayClient {
@@ -254,17 +257,27 @@ class RelayClient {
 /// Where push tokens and incoming pushes come from. Firebase in the app, a
 /// fake in tests.
 abstract class PushService {
-  /// False when this build has no Firebase setup.
+  const PushService();
+
+  /// False when this build has no push support.
   bool get available;
+  Future<void> init() async {}
   Future<String?> getToken();
   Stream<String> get onTokenRefresh;
 
   /// Pushes that arrive while the app is open.
   Stream<Map<String, String>> get onMessage;
+
+  /// A push the user tapped.
+  Stream<Map<String, String>> get onTap => const Stream.empty();
+
   Future<bool> requestPermission();
+
+  String get platform => 'android';
+  String get environment => 'production';
 }
 
-class NoPushService implements PushService {
+class NoPushService extends PushService {
   const NoPushService();
 
   @override
@@ -446,7 +459,6 @@ class NotificationController extends ChangeNotifier {
     } on RelayException catch (error) {
       return error.message;
     }
-
     // A phone is registered under one key, so a different key or relay means
     // registering again as a new device, after removing the old one.
     final previous = _client;
@@ -496,11 +508,15 @@ class NotificationController extends ChangeNotifier {
       try {
         final token = await push.getToken();
         if (token == null) {
-          throw RelayException("Couldn't get a push token from Google Play "
-              'services.');
+          throw RelayException(push.platform == 'ios'
+              ? 'Couldn\'t get an Apple Push Notification token. Check that '
+                  'the app has the Push Notifications capability.'
+              : "Couldn't get a push token from Google Play services.");
         }
         await client.putDevice(deviceId, {
           'token': token,
+          'platform': push.platform,
+          'environment': push.environment,
           'rules': [for (final rule in rules) rule.toJson()],
           ..._pauseJson(),
         });
