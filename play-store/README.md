@@ -30,3 +30,7 @@ flutter test tool/store_assets/store_assets_test.dart
 ```
 
 It runs the real app pages with made-up data and writes every image here. The icon comes from `android/app/src/main/res/mipmap-xxxhdpi/cc_icon.png`. To change the data or the screens, edit [`tool/store_assets/store_assets_test.dart`](../tool/store_assets/store_assets_test.dart).
+
+## Release notes
+
+Write release notes in `release-notes-<version>.txt` using the Play Console's `<en-US>...</en-US>` wrapper. Keep the text inside the tags under 500 characters.
