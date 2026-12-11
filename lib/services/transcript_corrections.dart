@@ -11,6 +11,10 @@ const correctionsUrl = 'https://relay.k5doc.tech/v1/corrections';
 
 const _sendTimeout = Duration(seconds: 15);
 
+/// The relay refuses corrections longer than this. Keep the editor in step
+/// with it so a long correction isn't rejected after the user submits it.
+const maxCorrectionLength = 4000;
+
 /// A user's fix for a call's transcript, sent to the relay for retraining
 /// transcription. Kept on the phone until the relay has it.
 class TranscriptCorrection {

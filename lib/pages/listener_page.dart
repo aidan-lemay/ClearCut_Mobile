@@ -37,7 +37,7 @@ class ListenerPage extends StatefulWidget {
   });
 
   @override
-  _ListenerPageState createState() => _ListenerPageState();
+  State<ListenerPage> createState() => _ListenerPageState();
 }
 
 class _ListenerPageState extends State<ListenerPage>
@@ -535,21 +535,15 @@ class _ListenerPageState extends State<ListenerPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Auto-play new calls as they arrive'),
+                    value: autoPlay,
+                    onChanged: _setAutoPlay,
+                  ),
                   Text(
                     "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                  MergeSemantics(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(child: Text('Auto-play new calls')),
-                        Switch(
-                          value: autoPlay,
-                          onChanged: _setAutoPlay,
-                        ),
-                      ],
-                    ),
                   ),
                   SizedBox(height: 8),
                   TextField(

@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 
 class TalkgroupsPage extends StatefulWidget {
   @override
-  _TalkgroupsPageState createState() => _TalkgroupsPageState();
+  State<TalkgroupsPage> createState() => _TalkgroupsPageState();
 }
 
 class _TalkgroupsPageState extends State<TalkgroupsPage> {

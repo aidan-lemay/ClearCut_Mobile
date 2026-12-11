@@ -203,7 +203,7 @@ final client = MockClient.streaming((request, _) async {
       Stream.value(utf8.encode(jsonEncode(body))), 200);
 });
 
-class FakePush implements PushService {
+class FakePush extends PushService {
   @override
   bool get available => true;
   @override
