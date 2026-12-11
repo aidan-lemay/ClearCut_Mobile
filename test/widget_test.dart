@@ -16,6 +16,7 @@ import 'package:clearcut_mobile/services/call_utils.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
 import 'package:clearcut_mobile/services/sse_service.dart';
+import 'package:clearcut_mobile/services/theme_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/services.dart';
@@ -1346,6 +1347,46 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('theme color picker saves the choice', (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
+          await tester.tap(find.text('Theme Color'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Blue'));
+          await tester.pumpAndSettle();
+
+          expect(stateOf(tester).themeColor, AppThemeColor.blue);
+          final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString('themeColor'), 'blue');
+          expect(await AppThemeColor.load(), AppThemeColor.blue);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('theme color rebuilds the app theme', (tester) async {
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await tester.pumpWidget(MyApp(push: FakePush()));
+          await tester.pumpAndSettle();
+          final before = tester
+              .widget<MaterialApp>(find.byType(MaterialApp))
+              .theme!
+              .colorScheme
+              .primary;
+          final state =
+              tester.element(find.byType(Scaffold).first).read<MyAppState>();
+          await state.setThemeColor(AppThemeColor.blue);
+          await tester.pump();
+          final after = tester
+              .widget<MaterialApp>(find.byType(MaterialApp))
+              .theme!
+              .colorScheme
+              .primary;
+          expect(after, isNot(before));
+        }, () => api.client);
+      });
       testWidgets('hidden systems still show when the system list fails',
           (tester) async {
         useTallScreen(tester);
@@ -1959,6 +2000,74 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('queued corrections are retried when the app resumes',
+          (tester) async {
+        final api = FakeApi()..relayDown = true;
+        TranscriptCorrections.url = 'https://relay.test/v1/corrections';
+        addTearDown(() => TranscriptCorrections.url = correctionsUrl);
+        await http.runWithClient(() async {
+          await TranscriptCorrections.add(TranscriptCorrection(
+            callId: 'a',
+            systemId: 'sys',
+            talkgroupId: 1,
+            audioFile: 'audio/sys/1/a.m4a',
+            original: 'old',
+            corrected: 'new',
+          ));
+          await pumpApp(
+              tester,
+              Scaffold(
+                body: Consumer<MyAppState>(
+                  builder: (context, state, _) => Text('waiting'),
+                ),
+              ));
+          await TranscriptCorrections.sendPending();
+          expect(api.correctionRequests, isEmpty);
+          expect(await TranscriptCorrections.pending(), hasLength(1));
+
+          api.relayDown = false;
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          await tester.pump();
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+
+          expect(api.correctionRequests, hasLength(1));
+          expect(await TranscriptCorrections.pending(), isEmpty);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a correction is limited to the relay length',
+          (tester) async {
+        final api = FakeApi()
+          ..latestCalls = [
+            call('a', 10, transcript: {'text': 'short transcript'})
+          ];
+        TranscriptCorrections.url = 'https://relay.test/v1/corrections';
+        addTearDown(() => TranscriptCorrections.url = correctionsUrl);
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          await tester.longPress(find.text('short transcript'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Correct Transcript'));
+          await tester.pumpAndSettle();
+
+          final field = find.byType(TextField).last;
+          await tester.enterText(field, 'x' * (maxCorrectionLength + 1));
+          await tester.pump();
+          expect(tester.widget<TextField>(field).controller!.text.length,
+              maxCorrectionLength);
+
+          await tester.tap(find.widgetWithText(TextButton, 'Submit'));
+          await tester.pumpAndSettle();
+          final sent = jsonDecode(api.correctionRequests.single.body);
+          expect(sent['correctedTranscript'], hasLength(maxCorrectionLength));
+          await leave(tester);
+        }, () => api.client);
+      });
       testWidgets('refreshing does not open a second stream or duplicate calls',
           (tester) async {
         final api = FakeApi()

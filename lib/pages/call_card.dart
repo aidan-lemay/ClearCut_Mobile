@@ -330,8 +330,14 @@ class _CorrectTranscriptDialogState extends State<_CorrectTranscriptDialog> {
 
   String get _corrected => _text.text.trim();
 
+  String? get _lengthError => _corrected.length > maxCorrectionLength
+      ? 'Corrections are limited to $maxCorrectionLength characters.'
+      : null;
+
   bool get _canSubmit =>
-      _corrected.isNotEmpty && _corrected != widget.original.trim();
+      _corrected.isNotEmpty &&
+      _lengthError == null &&
+      _corrected != widget.original.trim();
 
   @override
   Widget build(BuildContext context) {
@@ -353,9 +359,12 @@ class _CorrectTranscriptDialogState extends State<_CorrectTranscriptDialog> {
               autofocus: true,
               minLines: 3,
               maxLines: 8,
+              maxLength: maxCorrectionLength,
+              maxLengthEnforcement: MaxLengthEnforcement.enforced,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
                 labelText: 'Transcript',
+                errorText: _lengthError,
                 border: OutlineInputBorder(),
               ),
             ),

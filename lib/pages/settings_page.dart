@@ -4,6 +4,7 @@ import 'package:clearcut_mobile/pages/start_page_settings.dart';
 import 'package:clearcut_mobile/services/backup.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
+import 'package:clearcut_mobile/services/theme_color.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -239,8 +240,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     final addedSystems =
         appState.importHiddenSystems(systems, replace: replace);
-    final addedRules =
-        await notifications.importBackup(backup.notifications, replace: replace);
+    final addedRules = await notifications.importBackup(backup.notifications,
+        replace: replace);
     final startPage = backup.startPage;
     final setStartPage = startPage != null &&
         (replace || appState.startPage.kind == StartPageKind.systems) &&
@@ -249,9 +250,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     final wasConnected = notifications.subscribed;
     final previousAddress = notifications.address;
-    final connectError = await notifications.importConnection(
-        backup.notifications,
-        replace: replace);
+    final connectError = await notifications
+        .importConnection(backup.notifications, replace: replace);
     if (!mounted) return;
     final connected = notifications.subscribed &&
         (!wasConnected || notifications.address != previousAddress) &&
@@ -317,6 +317,43 @@ class _SettingsPageState extends State<SettingsPage> {
         'alert rule', 'alert rules', added, rules.length, replace));
   }
 
+  Future<void> _pickThemeColor() async {
+    final appState = context.read<MyAppState>();
+    final selected = await showDialog<AppThemeColor>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Theme Color'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final color in AppThemeColor.values)
+                ListTile(
+                  leading: CircleAvatar(
+                    radius: 14,
+                    backgroundColor: color.seed,
+                  ),
+                  title: Text(color.label),
+                  selected: color == appState.themeColor,
+                  trailing:
+                      color == appState.themeColor ? Icon(Icons.check) : null,
+                  onTap: () => Navigator.of(context).pop(color),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await context.read<MyAppState>().setThemeColor(selected);
+  }
+
   Future<void> _exportFavorites() async {
     final appState = context.read<MyAppState>();
     if (appState.favorites.isEmpty) {
@@ -369,6 +406,14 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         heading('General'),
         StartPageSetting(),
+        Divider(height: 32),
+        heading('Appearance'),
+        ListTile(
+          leading: Icon(Icons.palette_outlined),
+          title: Text('Theme Color'),
+          subtitle: Text(appState.themeColor.label),
+          onTap: _pickThemeColor,
+        ),
         Divider(height: 32),
         heading('Hidden Systems'),
         Padding(
