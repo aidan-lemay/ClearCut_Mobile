@@ -535,12 +535,6 @@ class _ListenerPageState extends State<ListenerPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Auto-play new calls as they arrive'),
-                    value: autoPlay,
-                    onChanged: _setAutoPlay,
-                  ),
                   Text(
                     "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
@@ -561,7 +555,12 @@ class _ListenerPageState extends State<ListenerPage>
                       });
                     },
                   ),
-                  SizedBox(height: 16),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Auto-play new calls as they arrive'),
+                    value: autoPlay,
+                    onChanged: _setAutoPlay,
+                  ),
                   Expanded(child: _buildCallList()),
                   if (!isFavorite)
                     Center(
