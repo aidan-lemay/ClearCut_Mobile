@@ -33,4 +33,4 @@ It runs the real app pages with made-up data and writes every image here. The ic
 
 ## Release notes
 
-Write release notes in `release-notes-<version>.txt` using the Play Console's `<en-US>...</en-US>` wrapper. Keep the text inside the tags under 500 characters.
+Write release notes in `release-notes-<version>.txt` using the Play Console's `<en-US>` and `</en-US>` tags, each on its own line. Keep the text inside the tags under 500 characters.
