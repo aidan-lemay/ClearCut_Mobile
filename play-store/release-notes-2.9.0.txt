@@ -1,0 +1,5 @@
+• Pick an accent color in Settings > Appearance.
+• Transcript corrections now retry when you return to the app.
+• The correction editor shows the 4,000-character limit.
+• Auto-play now sits below the call search.
+• Updated libraries, faster Android builds, and bug fixes.
