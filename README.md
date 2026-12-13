@@ -1,6 +1,6 @@
 # Clearcut Mobile
 
-An Android app for listening to radio systems on [Clearcut](https://clearcutradio.app): live calls, transcripts, favorites, and optional push notifications for the calls you care about.
+An Android and iOS app for listening to radio systems on [Clearcut](https://clearcutradio.app): live calls, transcripts, favorites, and optional push notifications for the calls you care about.
 
 A lightweight browser companion with the same core features, local or account favorites, Web Push notifications, and import/export lives in [companion](companion/README.md).
 
@@ -76,7 +76,7 @@ In **Settings > Notifications**, enter:
 - **Port:** usually left blank.
 - **Access key:** starts with `ccr_`. Keep it private, since it lets anyone use the relay as you.
 
-Select **Connect**, allow notifications when Android asks, then select **Send Test Notification**.
+Select **Connect**, allow notifications when your phone asks, then select **Send Test Notification**.
 
 ### Alert rules
 
@@ -92,7 +92,7 @@ Switch a rule off to stop it without deleting it.
 
 ### Sounds and Do Not Disturb for each rule
 
-Each rule gets its own notification category in Android, named after the rule, under **Alert rules** in **Android Settings > Apps > Clearcut Mobile > Notifications**. Give each category its own sound, vibration, or importance, or let it override Do Not Disturb. For example, make an "every transcript" rule vibrate only, and let a `fire` keyword rule ring through Do Not Disturb.
+On Android, each rule gets its own notification category, named after the rule, under **Alert rules** in **Android Settings > Apps > Clearcut Mobile > Notifications**. Give each category its own sound, vibration, or importance, or let it override Do Not Disturb. For example, make an "every transcript" rule vibrate only, and let a `fire` keyword rule ring through Do Not Disturb. iOS uses the system notification sound.
 
 When one call matches several rules, the notification uses the matched rule whose category is the most urgent: the highest importance, then one that overrides Do Not Disturb. If a call's transcript matches a more urgent rule than the call did, the notification alerts again with that rule's sound instead of updating silently. Deleting a rule removes its category. Test notifications use the **Other alerts** category.
 
@@ -107,7 +107,7 @@ Tapping a notification opens that talkgroup with the call outlined. Nothing play
 
 - Check that **Send Test Notification** works. If it does, the rules are the place to look: check the talkgroups, and that keyword rules use talkgroups with transcripts.
 - If Settings says **The relay isn't up to date**, select **Retry**. The relay may be unreachable from where you are.
-- If it says **The relay can't send notifications yet**, the relay has no Firebase key. Tell its operator.
+- If it says **The relay can't send notifications yet**, the relay has no sender configured for this platform: Firebase for Android or APNs for iOS. Tell its operator.
 - Check that notifications for Clearcut Mobile, and the rule's own category, are allowed in Android's settings.
 - Some phones restrict background apps heavily. If notifications only show up when you open the app, set Clearcut Mobile's battery usage to **Unrestricted** in Android's app settings.
 - **"That address doesn't look like a Clearcut relay"** usually means something between you and the relay, such as a login page or bot protection, answered instead. Tell the relay's operator.
@@ -117,7 +117,8 @@ Tapping a notification opens that talkgroup with the call outlined. Nothing play
 - **No accounts or analytics.** The app talks to Clearcut directly for systems, calls and audio. It talks to a relay only if you set up notifications or submit a transcript correction.
 - **Transcript corrections** go to `relay.k5doc.tech`, with the call they're for, a random install ID the app makes, and your IP address, which the relay uses to limit spam. The install ID isn't linked to your notification access key or device ID.
 - **What the relay keeps:** your phone's push token, your alert rules, whether you're paused, and when you last got a notification. Nothing else about you or your phone. Its operator can see these, and which key your phone uses.
-- **What Google sees:** notifications travel through Firebase Cloud Messaging, so Google handles their content: the talkgroup name and transcript text.
+- **What Google sees:** Android notifications travel through Firebase Cloud Messaging, so Google handles their content: the talkgroup name and transcript text.
+- **What Apple sees:** iOS notifications travel directly through Apple Push Notification service, so Apple handles their content: the talkgroup name and transcript text.
 - **Your access key** is stored in the app's private storage and sent only to the relay you entered. It's also in settings backups you export, so keep those files private. Favorites and alert rule backups don't include it.
 - **The full privacy policy** is in [PRIVACY.md](PRIVACY.md), and in the app under **Info > Privacy Policy**.
 - **Files you import** are checked before use, and system IDs in them are limited to plain characters, since they end up in web addresses.
@@ -243,7 +244,7 @@ Notifications come from the relay in [`relay/`](relay/README.md) and need a Fire
 | `lib/pages/` | One file per screen |
 | `lib/services/backup.dart` | Settings and favorites backup file format |
 | `lib/services/notifications.dart` | Alert rules, relay client, and the phone's notification settings |
-| `lib/services/alert_notifications.dart`, `firebase_push.dart` | Showing pushes as notifications, and receiving them from Firebase |
+| `lib/services/alert_notifications.dart`, `firebase_push.dart`, `apns_push.dart` | Showing pushes as notifications, and receiving them from Firebase on Android or APNs on iOS |
 | `packages/clearcut_core/` | Live call stream and call data helpers, shared by the app and the relay |
 | `relay/` | The notification relay server, with its own [README](relay/README.md) |
 | `test/widget_test.dart` | All tests, and the fake API they use |
