@@ -1,6 +1,8 @@
 /// Notification rules, as sent by the app, and how calls are matched to them.
 library;
 
+import 'sources.dart';
+
 enum RuleMode {
   /// Every call, and again with its transcript when one arrives.
   all,
@@ -17,6 +19,24 @@ final _systemIdPattern = RegExp(r'^[A-Za-z0-9._-]{1,100}$');
 const maxRulesPerDevice = 50;
 const maxTalkgroupsPerRule = 1000;
 const maxKeywordsPerRule = 50;
+const maxSourcesPerRule = 100;
+const maxSourceAliasLength = 100;
+
+final _sourceIdPattern = RegExp(r'^[1-9]\d{0,19}$');
+
+/// A radio to filter on. [id] is the source ID, [alias] is an OTA alias from
+/// the call or a manual alias resolved by the editor.
+class RuleSource {
+  final String? id;
+  final String? alias;
+
+  const RuleSource({this.id, this.alias});
+
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
+    if (alias != null) 'alias': alias,
+  };
+}
 
 /// Each system is a separate Clearcut connection, so this keeps one phone
 /// from opening dozens.
@@ -33,6 +53,8 @@ class Rule {
   final Map<int, String> talkgroups;
   final RuleMode mode;
   final List<String> keywords;
+  final bool keywordRegex;
+  final List<RuleSource> sources;
   final List<RegExp> _patterns;
 
   Rule({
@@ -43,7 +65,14 @@ class Rule {
     required this.talkgroups,
     required this.mode,
     required this.keywords,
-  }) : _patterns = keywords.map(keywordPattern).toList();
+    this.keywordRegex = false,
+    this.sources = const [],
+  }) : _patterns = [
+         for (final keyword in keywords)
+           keywordRegex
+               ? regexKeywordPattern(keyword)
+               : keywordPattern(keyword),
+       ];
 
   /// Parses and checks a rule from the app. Throws [FormatException] with a
   /// message the app can show.
@@ -97,6 +126,14 @@ class Rule {
           : 'Talkgroup ${tg['id']}';
     }
 
+    final rawRegex = json['keywordRegex'] ?? false;
+    if (rawRegex is! bool) {
+      throw FormatException(
+        'Rule "$name" needs keywordRegex set to true or false.',
+      );
+    }
+    final keywordRegex = rawRegex;
+
     final rawKeywords = json['keywords'] ?? [];
     if (rawKeywords is! List || rawKeywords.length > maxKeywordsPerRule) {
       throw FormatException(
@@ -110,10 +147,60 @@ class Rule {
         throw FormatException('Rule "$name" has an invalid keyword.');
       }
       final trimmed = keyword.trim();
-      if (trimmed.replaceAll('*', '').isNotEmpty) keywords.add(trimmed);
+      if (keywordRegex) {
+        if (trimmed.isEmpty) continue;
+        try {
+          regexKeywordPattern(trimmed);
+        } on FormatException {
+          throw FormatException(
+            'Rule "$name" has an invalid regular expression "$trimmed".',
+          );
+        }
+        keywords.add(trimmed);
+      } else if (trimmed.replaceAll('*', '').isNotEmpty) {
+        keywords.add(trimmed);
+      }
     }
     if (mode == RuleMode.keywords && keywords.isEmpty) {
       throw FormatException('Rule "$name" needs at least one keyword.');
+    }
+
+    final rawSources = json['sources'] ?? [];
+    if (rawSources is! List || rawSources.length > maxSourcesPerRule) {
+      throw FormatException(
+        'Rule "$name" can have at most $maxSourcesPerRule radio sources.',
+      );
+    }
+    final sources = <RuleSource>[];
+    final seenSources = <String>{};
+    for (final raw in rawSources) {
+      if (raw is! Map) {
+        throw FormatException('Rule "$name" has an invalid radio source.');
+      }
+      String? sourceId;
+      final rawId = raw['id'];
+      if (rawId != null && rawId != '') {
+        if (rawId is int && rawId > 0) {
+          sourceId = '$rawId';
+        } else if (rawId is String && _sourceIdPattern.hasMatch(rawId.trim())) {
+          sourceId = rawId.trim();
+        } else {
+          throw FormatException('Rule "$name" has an invalid radio ID.');
+        }
+      }
+      String? alias;
+      final rawAlias = raw['alias'];
+      if (rawAlias != null) {
+        if (rawAlias is! String || rawAlias.length > maxSourceAliasLength) {
+          throw FormatException('Rule "$name" has an invalid radio alias.');
+        }
+        final trimmed = rawAlias.trim();
+        if (trimmed.isNotEmpty) alias = trimmed;
+      }
+      if (sourceId == null && alias == null) continue;
+      final key = '${sourceId ?? ''}|${(alias ?? '').toLowerCase()}';
+      if (!seenSources.add(key)) continue;
+      sources.add(RuleSource(id: sourceId, alias: alias));
     }
 
     return Rule(
@@ -124,6 +211,8 @@ class Rule {
       talkgroups: talkgroups,
       mode: mode,
       keywords: keywords,
+      keywordRegex: keywordRegex,
+      sources: sources,
     );
   }
 
@@ -138,10 +227,29 @@ class Rule {
     ],
     'mode': mode.name,
     'keywords': keywords,
+    'keywordRegex': keywordRegex,
+    'sources': [for (final source in sources) source.toJson()],
   };
 
   bool watches(String system, int talkgroup) =>
       enabled && system == systemId && talkgroups.containsKey(talkgroup);
+
+  /// Whether this rule's radio filter accepts [callSources]. A rule with no
+  /// sources accepts any radio.
+  bool matchesSources(List<CallSource> callSources) {
+    if (sources.isEmpty) return true;
+    for (final wanted in sources) {
+      for (final actual in callSources) {
+        if (wanted.id != null && actual.id == wanted.id) return true;
+        if (wanted.alias != null &&
+            actual.alias != null &&
+            wanted.alias!.toLowerCase() == actual.alias!.toLowerCase()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /// The keywords found in [text], in the rule's order.
   List<String> matchingKeywords(String text) => [
@@ -149,6 +257,10 @@ class Rule {
       if (_patterns[i].hasMatch(text)) keywords[i],
   ];
 }
+
+/// Compiles a keyword as a case-insensitive, Unicode regular expression.
+RegExp regexKeywordPattern(String keyword) =>
+    RegExp(keyword, caseSensitive: false, unicode: true);
 
 /// Matches [keyword] as whole words, ignoring case, so "fire" matches
 /// "Fire!" but not "firearm". A trailing `*` matches any ending instead, so

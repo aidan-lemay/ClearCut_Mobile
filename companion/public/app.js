@@ -9,6 +9,9 @@
   const MAX_RULE_SYSTEMS = 10;
   const MAX_RULE_TALKGROUPS = 1000;
   const MAX_RULE_KEYWORDS = 50;
+  const MAX_RULE_SOURCES = 100;
+  const MAX_SOURCE_ALIAS = 100;
+  const SOURCE_ID = /^[1-9]\d{0,19}$/;
   const RULE_ID = /^[A-Za-z0-9._:-]{8,100}$/;
   const BACKUP_FORMAT = 'clearcut_mobile';
   const BACKUP_VERSION = 1;
@@ -1643,6 +1646,113 @@
     toast('Settings imported.');
   }
 
+  function normalizeRuleSources(raw) {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw) || raw.length > MAX_RULE_SOURCES) {
+      throw new Error(`Keep at most ${MAX_RULE_SOURCES} radio sources per rule.`);
+    }
+    const sources = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error('One of the alert rules has an invalid radio source.');
+      }
+      let id = null;
+      if (item.id !== undefined && item.id !== null && item.id !== '') {
+        if (
+          typeof item.id === 'number' &&
+          Number.isInteger(item.id) &&
+          item.id > 0
+        ) {
+          id = String(item.id);
+        } else if (
+          typeof item.id === 'string' &&
+          SOURCE_ID.test(item.id.trim())
+        ) {
+          id = item.id.trim();
+        } else {
+          throw new Error('One of the alert rules has an invalid radio ID.');
+        }
+      }
+      let alias = null;
+      if (item.alias !== undefined && item.alias !== null) {
+        if (
+          typeof item.alias !== 'string' ||
+          item.alias.length > MAX_SOURCE_ALIAS
+        ) {
+          throw new Error('One of the alert rules has an invalid radio alias.');
+        }
+        alias = item.alias.trim() || null;
+      }
+      if (!id && !alias) continue;
+      const key = `${id || ''}|${(alias || '').toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sources.push({
+        ...(id ? { id } : {}),
+        ...(alias ? { alias } : {}),
+      });
+    }
+    return sources;
+  }
+
+  function parseRuleSources(text, aliases = {}) {
+    const byAlias = new Map();
+    for (const [id, value] of Object.entries(aliases || {})) {
+      const alias = typeof value === 'string' ? value.trim() : '';
+      if (!alias) continue;
+      const key = alias.toLowerCase();
+      if (!byAlias.has(key)) byAlias.set(key, []);
+      byAlias.get(key).push({ id, alias });
+    }
+    const sources = [];
+    const seen = new Set();
+    const add = (source) => {
+      const key = `${source.id || ''}|${(source.alias || '').toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      sources.push(source);
+    };
+    for (const part of String(text || '').split(/[,\n]/)) {
+      const token = part.trim();
+      if (!token) continue;
+      if (/^\d+$/.test(token)) {
+        if (!SOURCE_ID.test(token)) {
+          throw new Error(`"${token}" is not a valid radio ID.`);
+        }
+        const alias =
+          aliases && typeof aliases[token] === 'string'
+            ? aliases[token].trim()
+            : '';
+        add({ id: token, ...(alias ? { alias } : {}) });
+        continue;
+      }
+      const matches = byAlias.get(token.toLowerCase());
+      if (matches && matches.length) {
+        for (const match of matches) add(match);
+      } else {
+        add({ alias: token });
+      }
+    }
+    return sources;
+  }
+
+  function ruleSourceLabel(source) {
+    const alias = typeof source?.alias === 'string' ? source.alias.trim() : '';
+    const id = source?.id;
+    if (alias && id) return `${alias} (ID ${id})`;
+    if (alias) return alias;
+    if (id) return `ID ${id}`;
+    return '';
+  }
+
+  function ruleSourceInput(rule) {
+    return (rule?.sources || [])
+      .map((source) => source.alias || source.id || '')
+      .filter(Boolean)
+      .join(', ');
+  }
+
   function normalizeImportedRules(value) {
     if (!Array.isArray(value)) {
       throw new Error('The alert rules in this file are damaged.');
@@ -1664,6 +1774,15 @@
       if (!['all', 'transcripts', 'keywords'].includes(mode)) {
         throw new Error('One of the alert rules has an unknown mode.');
       }
+      if (
+        raw.keywordRegex !== undefined &&
+        typeof raw.keywordRegex !== 'boolean'
+      ) {
+        throw new Error(
+          'One of the alert rules has an invalid regex setting.',
+        );
+      }
+      const keywordRegex = raw.keywordRegex === true;
       if (
         !Array.isArray(raw.talkgroups) ||
         raw.talkgroups.length === 0 ||
@@ -1707,7 +1826,18 @@
           }
           const trimmed = keyword.trim();
           const key = trimmed.toLowerCase();
-          if (
+          if (keywordRegex) {
+            if (!trimmed || seenKeywords.has(key)) continue;
+            try {
+              new RegExp(trimmed, 'iu');
+            } catch {
+              throw new Error(
+                `One of the alert rules has an invalid regular expression "${trimmed}".`,
+              );
+            }
+            seenKeywords.add(key);
+            keywords.push(trimmed);
+          } else if (
             trimmed.replaceAll('*', '').trim() &&
             !seenKeywords.has(key)
           ) {
@@ -1719,6 +1849,7 @@
       if (mode === 'keywords' && keywords.length === 0) {
         throw new Error('One of the alert rules has no keywords.');
       }
+      const sources = normalizeRuleSources(raw.sources);
 
       let name =
         typeof raw.name === 'string' ? raw.name.trim().slice(0, 100) : '';
@@ -1742,6 +1873,8 @@
         talkgroups,
         mode,
         keywords,
+        keywordRegex,
+        sources,
       });
     }
     return rules;
@@ -1756,12 +1889,19 @@
     ))]
       .sort()
       .join('\u0001');
+    const sources = [...new Set((rule.sources || []).map((source) =>
+      `${source.id || ''}:${(source.alias || '').toLowerCase()}`,
+    ))]
+      .sort()
+      .join('\u0001');
     return [
       rule.name,
       rule.systemId,
       talkgroups,
       rule.mode,
+      rule.keywordRegex ? 'regex' : 'words',
       keywords,
+      sources,
     ].join('\u0002');
   }
 
@@ -2555,47 +2695,121 @@
       `/api/clearcut/stream?system=${encodeURIComponent(systemId)}` +
       `&talkgroup=${tgIds.join(',')}`;
     let openedBefore = false;
-    const events = new EventSource(streamUrl);
-    events.onopen = () => {
-      if (openedBefore) fetchLatest();
-      openedBefore = true;
-    };
-    events.onmessage = (event) => {
-      let data;
-      try {
-        data = JSON.parse(event.data);
-      } catch {
-        return;
+    let streamStopped = false;
+    let events = null;
+    let retryTimer = null;
+    let retryDelay = 1000;
+
+    function scheduleReconnect() {
+      if (streamStopped) return;
+      const delay = retryDelay;
+      retryDelay = Math.min(retryDelay * 2, 30000);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        openStream();
+      }, delay);
+    }
+
+    function openStream() {
+      if (streamStopped) return;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (events) {
+        const previous = events;
+        events = null;
+        previous.close();
       }
-      if (data.upload && typeof data.upload === 'object') {
-        const liveCall = normalizeCall(data.upload);
-        calls = mergeCalls(calls, [liveCall]);
-        initialLoading = false;
-        if (
-          state.autoPlay &&
-          liveCall.audioFile &&
-          state.playingId !== String(liveCall.id)
-        ) {
-          playCall(liveCall);
+      const source = new EventSource(streamUrl);
+      events = source;
+      source.onopen = () => {
+        if (events !== source) return;
+        retryDelay = 1000;
+        if (openedBefore) fetchLatest();
+        openedBefore = true;
+      };
+      source.onmessage = (event) => {
+        if (events !== source) return;
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          return;
         }
-        drawAll();
-      } else if (data.transcript && typeof data.transcript === 'object') {
-        const index = calls.findIndex(
-          (call) => String(call.id) === String(data.transcript.callId),
-        );
-        if (index >= 0) {
-          calls[index] = {
-            ...calls[index],
-            transcript:
-              typeof data.transcript.text === 'string'
-                ? data.transcript.text
-                : '',
-          };
+        if (data.upload && typeof data.upload === 'object') {
+          const liveCall = normalizeCall(data.upload);
+          calls = mergeCalls(calls, [liveCall]);
+          initialLoading = false;
+          if (
+            state.autoPlay &&
+            liveCall.audioFile &&
+            state.playingId !== String(liveCall.id)
+          ) {
+            playCall(liveCall);
+          }
           drawAll();
+        } else if (data.transcript && typeof data.transcript === 'object') {
+          const index = calls.findIndex(
+            (call) => String(call.id) === String(data.transcript.callId),
+          );
+          if (index >= 0) {
+            calls[index] = {
+              ...calls[index],
+              transcript:
+                typeof data.transcript.text === 'string'
+                  ? data.transcript.text
+                  : '',
+            };
+            drawAll();
+          }
         }
+      };
+      source.onerror = () => {
+        if (events !== source) return;
+        events = null;
+        source.close();
+        openedBefore = true;
+        scheduleReconnect();
+      };
+    }
+
+    function reconnectNow() {
+      if (streamStopped) return;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      retryDelay = 1000;
+      openedBefore = false;
+      openStream();
+      fetchLatest();
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') reconnectNow();
+    }
+    function onPageShow(event) {
+      if (event.persisted) reconnectNow();
+    }
+    function onOnline() {
+      reconnectNow();
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pageshow', onPageShow);
+    openStream();
+    token.add(() => {
+      streamStopped = true;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (events) {
+        const current = events;
+        events = null;
+        current.close();
       }
-    };
-    token.add(() => events.close());
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pageshow', onPageShow);
+    });
     updateFavoriteButton();
   }
 
@@ -3323,14 +3537,17 @@
   function ruleModeText(rule) {
     if (rule.mode === 'all') return 'Every call';
     if (rule.mode === 'transcripts') return 'Every transcript';
-    return `Keywords: ${rule.keywords.join(', ')}`;
+    return `${rule.keywordRegex ? 'Regex' : 'Keywords'}: ${rule.keywords.join(', ')}`;
   }
 
   function ruleSummary(rule) {
     const count = rule.talkgroups.length;
+    const from = rule.sources?.length
+      ? ` · From ${rule.sources.map(ruleSourceLabel).join(', ')}`
+      : '';
     return `${ruleModeText(rule)} · ${systemName(rule.systemId)} · ${count} ${
       count === 1 ? 'talkgroup' : 'talkgroups'
-    }`;
+    }${from}`;
   }
 
   function newRuleId() {
@@ -3632,6 +3849,8 @@
     }
     let systemId = rule?.systemId || systems[0]?.id || '';
     let mode = rule?.mode || 'keywords';
+    let keywordRegex = rule?.keywordRegex === true;
+    let aliasTable = {};
     let selected = new Map(
       (rule?.talkgroups || []).map((talkgroup) => [
         talkgroup.id,
@@ -3654,11 +3873,13 @@
         </select>
       </label>
       <p class="muted small" id="rule-mode-note"></p>
-      <label class="field" id="rule-keywords-field">Keywords
-        <input id="rule-keywords" value="${esc(rule?.keywords?.join(', ') || '')}" placeholder="fire, shots fired, mva">
-      </label>
-      <p class="muted small" id="rule-keyword-note">Separate with commas.
-        Matches whole words; end one with * to match word starts, like fire*.</p>
+      <div id="rule-keywords-field">
+        <label class="field">Keywords
+          <textarea id="rule-keywords" rows="2" placeholder="fire, shots fired, mva">${esc(rule?.keywords ? rule.keywords.join(rule.keywordRegex ? '\n' : ', ') : '')}</textarea>
+        </label>
+        <label class="toggle"><input type="checkbox" id="rule-keyword-regex" ${keywordRegex ? 'checked' : ''}> Use regular expressions</label>
+        <p class="muted small" id="rule-keyword-note"></p>
+      </div>
       <label class="field">System
         <select id="rule-system">${systems
           .map(
@@ -3667,6 +3888,11 @@
           )
           .join('')}</select>
       </label>
+      <label class="field">From radios (optional)
+        <input id="rule-sources" list="rule-alias-list" value="${esc(ruleSourceInput(rule))}" placeholder="AMR17, 2271217" autocomplete="off">
+        <datalist id="rule-alias-list"></datalist>
+      </label>
+      <p class="muted small">IDs or aliases, separated by commas. Leave blank for any radio.</p>
       <label class="field">Choose from favorites
         <select id="rule-favorite"><option value="">Choose a favorite</option></select>
       </label>
@@ -3685,8 +3911,11 @@
     const modeNote = $('#rule-mode-note', body);
     const keywordsField = $('#rule-keywords-field', body);
     const keywords = $('#rule-keywords', body);
+    const keywordRegexInput = $('#rule-keyword-regex', body);
     const keywordNote = $('#rule-keyword-note', body);
     const systemSelect = $('#rule-system', body);
+    const sourceInput = $('#rule-sources', body);
+    const aliasList = $('#rule-alias-list', body);
     const favoriteSelect = $('#rule-favorite', body);
     const count = $('#rule-tg-count', body);
     const clear = $('#rule-clear-tgs', body);
@@ -3716,7 +3945,10 @@
     function drawMode() {
       const keywordMode = mode === 'keywords';
       keywordsField.style.display = keywordMode ? '' : 'none';
-      keywordNote.style.display = keywordMode ? '' : 'none';
+      keywordRegexInput.disabled = !keywordMode;
+      keywordNote.textContent = keywordRegex
+        ? 'One regular expression per line. Matches anywhere; ignores case.'
+        : 'Separate with commas. Matches whole words; end one with * to match word starts, like fire*.';
       modeNote.textContent =
         mode === 'keywords'
           ? 'Transcripts that contain one of your keywords.'
@@ -3771,6 +4003,24 @@
       drawMode();
     }
 
+    async function loadAliases() {
+      aliasTable = {};
+      aliasList.innerHTML = '';
+      if (!systemId) return;
+      try {
+        aliasTable = await getAliases(systemId, true);
+      } catch {
+        aliasTable = {};
+      }
+      if (!sourceInput.isConnected) return;
+      aliasList.innerHTML = Object.entries(aliasTable)
+        .map(
+          ([id, alias]) =>
+            `<option value="${esc(alias)}">ID ${esc(id)}</option>`,
+        )
+        .join('');
+    }
+
     async function loadTalkgroups() {
       if (!systemId) {
         talkgroups = [];
@@ -3797,13 +4047,35 @@
       error.dataset.validation = '';
       drawMode();
     });
+    keywordRegexInput.addEventListener('change', () => {
+      const next = keywordRegexInput.checked;
+      const current = keywords.value;
+      if (next && !keywordRegex) {
+        keywords.value = current
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean)
+          .join('\n');
+      } else if (!next && keywordRegex) {
+        keywords.value = current
+          .split('\n')
+          .map((value) => value.trim())
+          .filter(Boolean)
+          .join(', ');
+      }
+      keywordRegex = next;
+      error.dataset.validation = '';
+      drawMode();
+    });
     systemSelect.addEventListener('change', () => {
       systemId = systemSelect.value;
       selected = new Map();
       favoriteSelect.value = '';
+      sourceInput.value = '';
       error.dataset.validation = '';
       drawTalkgroups();
       loadTalkgroups();
+      loadAliases();
     });
     favoriteSelect.addEventListener('change', () => {
       favoriteIndex = favoriteSelect.value;
@@ -3822,8 +4094,10 @@
       error.dataset.validation = '';
       if (changed) {
         talkgroups = [];
+        sourceInput.value = '';
         drawTalkgroups();
         loadTalkgroups();
+        loadAliases();
       } else {
         drawTalkgroups();
       }
@@ -3852,7 +4126,10 @@
     });
 
     drawMode();
-    if (systemId) loadTalkgroups();
+    if (systemId) {
+      loadTalkgroups();
+      loadAliases();
+    }
 
     return new Promise((resolve) => {
       let answered = false;
@@ -3915,10 +4192,45 @@
             label: 'Save',
             kind: 'primary',
             onClick: async (close) => {
-              const chosenKeywords = keywords.value
-                .split(',')
-                .map((value) => value.trim())
-                .filter((value) => value.replaceAll('*', '').trim());
+              let chosenKeywords;
+              let chosenSources;
+              try {
+                if (keywordRegex) {
+                  const seen = new Set();
+                  chosenKeywords = keywords.value
+                    .split('\n')
+                    .map((value) => value.trim())
+                    .filter(Boolean)
+                    .filter((value) => {
+                      const key = value.toLowerCase();
+                      if (seen.has(key)) return false;
+                      seen.add(key);
+                      return true;
+                    });
+                  for (const pattern of chosenKeywords) {
+                    new RegExp(pattern, 'iu');
+                  }
+                } else {
+                  chosenKeywords = keywords.value
+                    .split(',')
+                    .map((value) => value.trim())
+                    .filter((value) => value.replaceAll('*', '').trim());
+                }
+              } catch {
+                error.dataset.validation = '1';
+                error.textContent = 'Invalid regular expression.';
+                return;
+              }
+              try {
+                chosenSources = parseRuleSources(
+                  sourceInput.value,
+                  aliasTable,
+                );
+              } catch (sourceError) {
+                error.dataset.validation = '1';
+                error.textContent = sourceError.message;
+                return;
+              }
               const chosenName =
                 name.value.trim() ||
                 [...selected.values()]
@@ -3948,6 +4260,8 @@
                 talkgroups: [...selected.values()],
                 mode,
                 keywords: mode === 'keywords' ? chosenKeywords : [],
+                keywordRegex: mode === 'keywords' ? keywordRegex : false,
+                sources: chosenSources,
               };
               const next = [...(state.notifications.rules || [])];
               const index = next.findIndex((item) => item.id === nextRule.id);
