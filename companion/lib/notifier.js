@@ -1,6 +1,12 @@
 'use strict';
 
-const { matchingKeywords, watches, cap } = require('./rules');
+const {
+  matchingKeywords,
+  matchesSources,
+  callSources,
+  watches,
+  cap,
+} = require('./rules');
 
 const DEFAULT_CLEARCUT_BASE = 'https://clearcutradio.app';
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -9,6 +15,8 @@ const STABLE_CONNECTION_MS = 30_000;
 const MAX_RETRY_MS = 30_000;
 const RECENT_LIMIT = 5000;
 const PUSHED_LIMIT = RECENT_LIMIT * 4;
+const SOURCE_TIMEOUT_MS = 10_000;
+const SOURCE_RETRY_MS = 500;
 
 /**
  * Keeps one Clearcut stream per watched system and sends Web Push to each
@@ -19,10 +27,13 @@ function createNotifier({
   store,
   push,
   baseUrl = process.env.CLEARCUT_BASE || DEFAULT_CLEARCUT_BASE,
+  fetchImpl = fetch,
 }) {
   const streams = new Map();
   const rootCallIds = new Map();
   const pushed = new Set();
+  const sourceCache = new Map();
+  const sourceRequests = new Map();
   let stopped = false;
 
   function remember(callId, rootId) {
@@ -39,6 +50,80 @@ function createNotifier({
       pushed.delete(pushed.values().next().value);
     }
     return true;
+  }
+
+  function needsSources(system, talkgroup) {
+    for (const { userId } of store.activeSubscriptions()) {
+      for (const rule of store.notificationState(userId).rules) {
+        if (
+          rule.sources &&
+          rule.sources.length > 0 &&
+          watches(rule, system, talkgroup)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function fetchCall(system, talkgroup, callId, startTime) {
+    const url = new URL('/api/v1/calls', baseUrl);
+    url.searchParams.set('system', system);
+    url.searchParams.set('talkgroup', String(talkgroup));
+    if (Number.isInteger(startTime)) {
+      url.searchParams.set('after_ts', String(startTime - 1));
+      url.searchParams.set('before_ts', String(startTime + 2));
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SOURCE_TIMEOUT_MS);
+    try {
+      const response = await fetchImpl(url, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!response.ok) return null;
+      const list = await response.json();
+      if (!Array.isArray(list)) return null;
+      return (
+        list.find((call) => call && String(call.id) === String(callId)) || null
+      );
+    } catch (error) {
+      console.error(
+        `Notifications: source lookup for ${system}/${talkgroup} call ` +
+          `${callId}: ${error.message || error}`,
+      );
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function loadSources(system, talkgroup, callId, startTime) {
+    const key = `${system}|${callId}`;
+    if (sourceCache.has(key)) return sourceCache.get(key);
+    if (sourceRequests.has(key)) return sourceRequests.get(key);
+
+    const request = (async () => {
+      let call = await fetchCall(system, talkgroup, callId, startTime);
+      if (!call && Number.isInteger(startTime)) {
+        await new Promise((resolve) => setTimeout(resolve, SOURCE_RETRY_MS));
+        call = await fetchCall(system, talkgroup, callId, startTime);
+      }
+      if (!call) return null;
+      const sources = callSources(call);
+      sourceCache.set(key, sources);
+      if (sourceCache.size > RECENT_LIMIT) {
+        sourceCache.delete(sourceCache.keys().next().value);
+      }
+      return sources;
+    })();
+    sourceRequests.set(key, request);
+    try {
+      return await request;
+    } finally {
+      sourceRequests.delete(key);
+    }
   }
 
   function desiredTalkgroups() {
@@ -247,6 +332,9 @@ function createNotifier({
       return;
     }
 
+    const sources = needsSources(system, talkgroup)
+      ? await loadSources(system, talkgroup, callId, startTime)
+      : null;
     const rootId = rootCallIds.get(callId) || callId;
     const active = store.activeSubscriptions();
     for (const { userId, subscription } of active) {
@@ -255,6 +343,7 @@ function createNotifier({
       const keywords = new Set();
       for (const rule of state.rules) {
         if (!watches(rule, system, talkgroup)) continue;
+        if (!matchesSources(rule, sources)) continue;
         if (kind === 'call') {
           if (rule.mode === 'all') matched.push(rule);
         } else if (rule.mode === 'keywords') {

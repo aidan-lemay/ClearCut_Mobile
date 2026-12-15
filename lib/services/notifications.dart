@@ -8,6 +8,58 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+final _sourceIdPattern = RegExp(r'^[1-9]\d{0,19}$');
+
+/// One radio in a rule's optional source filter.
+class AlertSource {
+  final String? id;
+  final String? alias;
+
+  const AlertSource({this.id, this.alias});
+
+  factory AlertSource.fromJson(Object? json) {
+    if (json is! Map) {
+      throw const FormatException('Damaged alert source.');
+    }
+    String? sourceId;
+    final rawId = json['id'];
+    if (rawId != null && rawId != '') {
+      if (rawId is int && rawId > 0) {
+        sourceId = '$rawId';
+      } else if (rawId is String && _sourceIdPattern.hasMatch(rawId.trim())) {
+        sourceId = rawId.trim();
+      } else {
+        throw const FormatException('Damaged alert source.');
+      }
+    }
+    String? alias;
+    final rawAlias = json['alias'];
+    if (rawAlias != null) {
+      if (rawAlias is! String || rawAlias.length > 100) {
+        throw const FormatException('Damaged alert source.');
+      }
+      final trimmed = rawAlias.trim();
+      if (trimmed.isNotEmpty) alias = trimmed;
+    }
+    if (sourceId == null && alias == null) {
+      throw const FormatException('Damaged alert source.');
+    }
+    return AlertSource(id: sourceId, alias: alias);
+  }
+
+  String get label {
+    final trimmed = alias?.trim() ?? '';
+    if (trimmed.isNotEmpty && id != null) return '$trimmed (ID $id)';
+    if (trimmed.isNotEmpty) return trimmed;
+    return 'ID $id';
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        if (alias != null && alias!.trim().isNotEmpty) 'alias': alias!.trim(),
+      };
+}
+
 /// What an alert rule notifies about. Names match the relay's.
 enum AlertMode {
   all('Every call'),
@@ -31,6 +83,10 @@ class AlertRule {
   final List<Map<String, dynamic>> talkgroups;
   final AlertMode mode;
   final List<String> keywords;
+  final bool keywordRegex;
+
+  /// Radios to filter on. Empty means any radio.
+  final List<AlertSource> sources;
 
   AlertRule({
     String? id,
@@ -41,6 +97,8 @@ class AlertRule {
     required this.talkgroups,
     required this.mode,
     this.keywords = const [],
+    this.keywordRegex = false,
+    this.sources = const [],
   }) : id = id ?? newId('r');
 
   AlertRule copyWith({bool? enabled}) => AlertRule(
@@ -52,6 +110,8 @@ class AlertRule {
         talkgroups: talkgroups,
         mode: mode,
         keywords: keywords,
+        keywordRegex: keywordRegex,
+        sources: sources,
       );
 
   /// Throws [FormatException] if [json] isn't a rule.
@@ -75,7 +135,26 @@ class AlertRule {
         'name': tg['name'] is String ? tg['name'] : 'Talkgroup ${tg['id']}',
       });
     }
+    final keywordRegex = json['keywordRegex'];
+    if (keywordRegex != null && keywordRegex is! bool) throw bad;
     final keywords = json['keywords'];
+    final parsedKeywords =
+        keywords is List ? keywords.whereType<String>().toList() : <String>[];
+    if (keywordRegex == true) {
+      for (final keyword in parsedKeywords) {
+        try {
+          RegExp(keyword, caseSensitive: false, unicode: true);
+        } on FormatException {
+          throw bad;
+        }
+      }
+    }
+    final rawSources = json['sources'];
+    if (rawSources != null && rawSources is! List) throw bad;
+    final sources = <AlertSource>[
+      if (rawSources is List)
+        for (final raw in rawSources) AlertSource.fromJson(raw),
+    ];
     return AlertRule(
       id: json['id'],
       name: json['name'],
@@ -85,7 +164,9 @@ class AlertRule {
           json['systemName'] is String ? json['systemName'] : json['systemId'],
       talkgroups: talkgroups,
       mode: mode,
-      keywords: keywords is List ? keywords.whereType<String>().toList() : [],
+      keywords: parsedKeywords,
+      keywordRegex: keywordRegex == true,
+      sources: sources,
     );
   }
 
@@ -98,6 +179,8 @@ class AlertRule {
         'talkgroups': talkgroups,
         'mode': mode.name,
         'keywords': keywords,
+        'keywordRegex': keywordRegex,
+        'sources': [for (final source in sources) source.toJson()],
       };
 
   /// A line describing the rule, for lists.
@@ -106,9 +189,12 @@ class AlertRule {
         ? talkgroups.single['name']
         : '${talkgroups.length} talkgroups';
     final what = mode == AlertMode.keywords
-        ? 'Keywords: ${keywords.join(', ')}'
+        ? '${keywordRegex ? 'Regex' : 'Keywords'}: ${keywords.join(', ')}'
         : mode.label;
-    return '$what · $count on $systemName';
+    final from = sources.isEmpty
+        ? ''
+        : ' · From ${sources.map((source) => source.label).join(', ')}';
+    return '$what · $count on $systemName$from';
   }
 }
 
@@ -118,16 +204,63 @@ String newId(String prefix) {
   return '$prefix${base64Url.encode(bytes).replaceAll('=', '')}';
 }
 
-/// Splits what was typed into the keywords box: comma separated, blanks
-/// dropped, duplicates removed.
-List<String> parseKeywords(String text) {
+/// Splits what was typed into the keywords box. Normal keywords are comma
+/// separated; regular expressions are one per line. Blanks and duplicates are
+/// dropped.
+List<String> parseKeywords(String text, {bool regex = false}) {
   final seen = <String>{};
   return [
-    for (final part in text.split(','))
-      if (part.trim().replaceAll('*', '').isNotEmpty &&
+    for (final part in text.split(regex ? '\n' : ','))
+      if (part.trim().isNotEmpty &&
+          (regex || part.trim().replaceAll('*', '').isNotEmpty) &&
           seen.add(part.trim().toLowerCase()))
         part.trim()
   ];
+}
+
+/// Parses the optional radio filter: IDs or manual aliases, separated by
+/// commas or new lines. Unknown tokens are kept as aliases to match OTA
+/// aliases later.
+List<AlertSource> parseAlertSources(
+  String text,
+  Map<String, String> aliases,
+) {
+  final byAlias = <String, List<AlertSource>>{};
+  for (final entry in aliases.entries) {
+    final alias = entry.value.trim();
+    if (alias.isEmpty) continue;
+    byAlias.putIfAbsent(alias.toLowerCase(), () => []).add(
+          AlertSource(id: entry.key, alias: alias),
+        );
+  }
+  final sources = <AlertSource>[];
+  final seen = <String>{};
+  void add(AlertSource source) {
+    final key = '${source.id ?? ''}|${(source.alias ?? '').toLowerCase()}';
+    if (seen.add(key)) sources.add(source);
+  }
+
+  for (final part in text.split(RegExp(r'[,\n]'))) {
+    final token = part.trim();
+    if (token.isEmpty) continue;
+    if (RegExp(r'^\d+$').hasMatch(token)) {
+      if (!_sourceIdPattern.hasMatch(token)) {
+        throw FormatException('"$token" is not a valid radio ID.');
+      }
+      final alias = aliases[token]?.trim() ?? '';
+      add(AlertSource(id: token, alias: alias.isEmpty ? null : alias));
+      continue;
+    }
+    final matches = byAlias[token.toLowerCase()];
+    if (matches != null && matches.isNotEmpty) {
+      for (final match in matches) {
+        add(match);
+      }
+    } else {
+      add(AlertSource(alias: token));
+    }
+  }
+  return sources;
 }
 
 /// The relay's address. Addresses without a scheme use HTTPS, so the access

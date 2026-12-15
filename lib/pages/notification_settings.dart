@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/favorites_sheet.dart';
+import 'package:clearcut_mobile/services/aliases.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -422,13 +423,25 @@ class RuleEditorPage extends StatefulWidget {
 
 class _RuleEditorPageState extends State<RuleEditorPage> {
   late final _name = TextEditingController(text: widget.rule?.name ?? '');
-  late final _keywords =
-      TextEditingController(text: widget.rule?.keywords.join(', ') ?? '');
+  late final _keywords = TextEditingController(
+    text: widget.rule?.keywords.join(
+          widget.rule?.keywordRegex == true ? '\n' : ', ',
+        ) ??
+        '',
+  );
+  late final _sources = TextEditingController(
+    text: (widget.rule?.sources ?? [])
+        .map((source) => source.alias ?? source.id ?? '')
+        .where((value) => value.isNotEmpty)
+        .join(', '),
+  );
   final _search = TextEditingController();
 
   String? _systemId;
   String _systemName = '';
   late AlertMode _mode = widget.rule?.mode ?? AlertMode.keywords;
+  bool _keywordRegex = false;
+  Map<String, String> _aliases = const {};
 
   /// Selected talkgroups by ID, kept in the order they were picked.
   final _selected = <int, Map<String, dynamic>>{};
@@ -441,10 +454,12 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     if (rule != null) {
       _systemId = rule.systemId;
       _systemName = rule.systemName;
+      _keywordRegex = rule.keywordRegex;
       for (final tg in rule.talkgroups) {
         _selected[tg['id']] = tg;
       }
       _loadTalkgroups();
+      _loadAliases();
     }
     _initial = _snapshot();
   }
@@ -456,6 +471,8 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
   String _snapshot() => jsonEncode([
         _name.text.trim(),
         _keywords.text.trim(),
+        _keywordRegex,
+        _sources.text.trim(),
         _mode.name,
         _systemId,
         _selected.keys.toList()..sort(),
@@ -474,6 +491,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
   void dispose() {
     _name.dispose();
     _keywords.dispose();
+    _sources.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -485,14 +503,52 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     }
   }
 
+  Future<void> _loadAliases() async {
+    final id = _systemId;
+    if (id == null) {
+      if (mounted) setState(() => _aliases = const {});
+      return;
+    }
+    final cached = await SystemAliases.cached(id);
+    if (!mounted || id != _systemId) return;
+    if (cached.isNotEmpty) setState(() => _aliases = cached);
+    final fresh = await SystemAliases.refresh(id);
+    if (!mounted || id != _systemId || fresh == null) return;
+    setState(() => _aliases = fresh);
+  }
+
+  void _setKeywordRegex(bool value) {
+    if (value == _keywordRegex) return;
+    final current = _keywords.text;
+    setState(() {
+      if (value) {
+        _keywords.text = current
+            .split(',')
+            .map((part) => part.trim())
+            .where((part) => part.isNotEmpty)
+            .join('\n');
+      } else {
+        _keywords.text = current
+            .split('\n')
+            .map((part) => part.trim())
+            .where((part) => part.isNotEmpty)
+            .join(', ');
+      }
+      _keywordRegex = value;
+    });
+  }
+
   void _chooseSystem(Map<String, dynamic> system) {
     if (system['id'] == _systemId) return;
     setState(() {
       _systemId = system['id'];
       _systemName = system['name'];
       _selected.clear();
+      _sources.clear();
+      _aliases = const {};
       _loadTalkgroups();
     });
+    _loadAliases();
   }
 
   Future<void> _pickFavorite(List<Map<String, dynamic>> favorites,
@@ -512,11 +568,14 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     final systemId = favorite['systemId'];
     final talkgroups = favorite['talkgroups'];
     if (systemId is! String || talkgroups is! List) return;
+    final changed = _systemId != systemId;
     setState(() {
-      if (_systemId != systemId) {
+      if (changed) {
         _systemId = systemId;
         _systemName = systemNames[systemId] ?? systemId;
         _selected.clear();
+        _sources.clear();
+        _aliases = const {};
         _loadTalkgroups();
       }
       for (final tg in talkgroups) {
@@ -525,6 +584,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
         }
       }
     });
+    if (changed) _loadAliases();
   }
 
   void _toggle(Map<String, dynamic> tg, bool selected) {
@@ -538,7 +598,24 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
   }
 
   Future<void> _save() async {
-    final keywords = parseKeywords(_keywords.text);
+    final keywords = parseKeywords(_keywords.text, regex: _keywordRegex);
+    if (_mode == AlertMode.keywords && _keywordRegex) {
+      for (final pattern in keywords) {
+        try {
+          RegExp(pattern, caseSensitive: false, unicode: true);
+        } on FormatException {
+          _showMessage(context, 'Invalid regular expression: $pattern');
+          return;
+        }
+      }
+    }
+    final List<AlertSource> sources;
+    try {
+      sources = parseAlertSources(_sources.text, _aliases);
+    } on FormatException catch (error) {
+      _showMessage(context, error.message);
+      return;
+    }
     String? problem;
     if (_systemId == null) {
       problem = 'Choose a system.';
@@ -567,6 +644,8 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
       talkgroups: _selected.values.toList(),
       mode: _mode,
       keywords: _mode == AlertMode.keywords ? keywords : [],
+      keywordRegex: _mode == AlertMode.keywords ? _keywordRegex : false,
+      sources: sources,
     );
     final controller = context.read<MyAppState>().notifications;
     final navigator = Navigator.of(context);
@@ -669,14 +748,28 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
                 TextField(
                   controller: _keywords,
                   autocorrect: false,
+                  minLines: _keywordRegex ? 2 : 1,
+                  maxLines: _keywordRegex ? 5 : 1,
                   decoration: InputDecoration(
                     labelText: 'Keywords',
-                    hintText: 'fire, shots fired, mva',
-                    helperText: 'Separate with commas. Matches whole words; '
-                        'end one with * to match word starts, like fire*.',
+                    hintText: _keywordRegex
+                        ? 'fire|smoke\nmva\\d+'
+                        : 'fire, shots fired, mva',
+                    helperText: _keywordRegex
+                        ? 'One regular expression per line. Matches anywhere; '
+                            'ignores case.'
+                        : 'Separate with commas. Matches whole words; '
+                            'end one with * to match word starts, like fire*.',
                     helperMaxLines: 3,
                     border: OutlineInputBorder(),
                   ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Use regular expressions'),
+                  subtitle: Text('Each line is a case-insensitive regex.'),
+                  value: _keywordRegex,
+                  onChanged: _setKeywordRegex,
                 ),
               ],
               SizedBox(height: 16),
@@ -697,6 +790,23 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
                 ],
                 onChanged: (id) => _chooseSystem(
                     systems.firstWhere((system) => system['id'] == id)),
+              ),
+              SizedBox(height: 12),
+              TextField(
+                controller: _sources,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  labelText: 'From radios (optional)',
+                  hintText: 'AMR17, 2271217',
+                  helperText: _aliases.isEmpty
+                      ? 'IDs or aliases, separated by commas. Leave blank '
+                          'for any radio.'
+                      : 'IDs or aliases, separated by commas, e.g. '
+                          '${_aliases.values.take(3).join(', ')}. Leave blank '
+                          'for any radio.',
+                  helperMaxLines: 3,
+                  border: OutlineInputBorder(),
+                ),
               ),
               Align(
                 alignment: Alignment.centerRight,

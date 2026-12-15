@@ -45,6 +45,8 @@ Map<String, dynamic> ruleJson({
   String mode = 'all',
   List<String> keywords = const [],
   bool enabled = true,
+  bool keywordRegex = false,
+  List<Map<String, dynamic>> sources = const [],
 }) => {
   'id': id,
   'name': name,
@@ -55,6 +57,8 @@ Map<String, dynamic> ruleJson({
   ],
   'mode': mode,
   'keywords': keywords,
+  'keywordRegex': keywordRegex,
+  'sources': sources,
 };
 
 Map<String, dynamic> upload(
@@ -89,17 +93,25 @@ void main() {
   late List<FakeStream> streams;
   late Relay relay;
   late DateTime now;
+  late Map<String, List<CallSource>> callSources;
+  late List<String> sourceLookups;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('relay_test');
     store = RelayStore(dir);
     push = FakePush();
     streams = [];
+    callSources = {};
+    sourceLookups = [];
     now = DateTime.utc(2026, 11, 8, 12);
     relay = Relay(
       store,
       push,
       now: () => now,
+      sourceLoader: (system, tg, callId, startTime) async {
+        sourceLookups.add('$system|$tg|$callId|$startTime');
+        return callSources[callId];
+      },
       streamFactory: (system, tgs, onEvent) {
         final stream = FakeStream(system, tgs);
         streams.add(stream);
@@ -164,6 +176,32 @@ void main() {
       );
       expect(rule.keywords, ['fire', 'MVA']);
       expect(rule.matchingKeywords('mva with fire'), ['fire', 'MVA']);
+    });
+
+    test('call sources parse IDs and OTA aliases', () {
+      final sources = callSourcesFromJson([
+        {'source': 2271217, 'otaAlias': 'AMR17'},
+        {'source': '1014706', 'otaAlias': ' '},
+        {'source': 0, 'otaAlias': null},
+        {'source': 2271217, 'otaAlias': 'AMR17'},
+      ]);
+      expect(sources.map((source) => [source.id, source.alias]).toList(), [
+        ['2271217', 'AMR17'],
+        ['1014706', null],
+      ]);
+    });
+
+    test('regular expressions match anywhere, ignoring case', () {
+      final rule = Rule.fromJson(
+        ruleJson(
+          mode: 'keywords',
+          keywordRegex: true,
+          keywords: ['fire|smoke', r'(?<!\d)mva\d+'],
+        ),
+      );
+      expect(rule.matchingKeywords('Smoke on scene'), ['fire|smoke']);
+      expect(rule.matchingKeywords('MVA123'), [r'(?<!\d)mva\d+']);
+      expect(rule.matchingKeywords('no match'), isEmpty);
     });
   });
 
@@ -248,6 +286,23 @@ void main() {
       rejects(ruleJson(mode: 'sometimes'), 'unknown mode');
       rejects(ruleJson(mode: 'keywords'), 'at least one keyword');
       rejects({...ruleJson(), 'enabled': 'yes'}, 'enabled');
+      rejects(
+        ruleJson(mode: 'keywords', keywordRegex: true, keywords: ['(']),
+        'invalid regular expression',
+      );
+      rejects({...ruleJson(), 'keywordRegex': 'yes'}, 'keywordRegex');
+      rejects({
+        ...ruleJson(),
+        'sources': [
+          {'id': 0},
+        ],
+      }, 'invalid radio ID');
+      rejects({
+        ...ruleJson(),
+        'sources': [
+          {'alias': 5},
+        ],
+      }, 'invalid radio alias');
     });
 
     test('survive being saved', () {
@@ -445,6 +500,91 @@ void main() {
       expect(data['rules']!.length, lessThanOrEqualTo(200));
       expect(data['ruleIds']!.length, lessThanOrEqualTo(1000));
       expect(utf8.encode(jsonEncode(data)).length, lessThan(4096 - 200));
+    });
+
+    test(
+      'source-filtered rules match by ID or alias and reuse cached sources',
+      () async {
+        addDevice('d1', [
+          ruleJson(
+            name: 'Engine call',
+            sources: [
+              {'id': '2271217', 'alias': 'AMR17'},
+            ],
+          ),
+          ruleJson(
+            id: 'r2',
+            name: 'Engine keyword',
+            mode: 'keywords',
+            keywords: ['fire'],
+            sources: [
+              {'id': '2271217'},
+            ],
+          ),
+        ]);
+        callSources['c1'] = [const CallSource(id: '2271217', alias: 'AMR17')];
+        await relay.handleEvent('sys', upload('c1', 1));
+        expect(sourceLookups, ['sys|1|c1|100']);
+        expect(push.sent, hasLength(1));
+        expect(push.sent.single.$2['rules'], 'Engine call');
+
+        await relay.handleEvent('sys', transcript('c1', 1, 'Fire on scene'));
+        expect(sourceLookups, hasLength(1));
+        expect(push.sent, hasLength(2));
+        expect(push.sent.last.$2['rules'], 'Engine call, Engine keyword');
+      },
+    );
+
+    test(
+      'source filters accept any matching source and reject others',
+      () async {
+        addDevice('d1', [
+          ruleJson(
+            name: 'Engine',
+            sources: [
+              {'id': '1014706'},
+              {'alias': 'PATCH_1'},
+            ],
+          ),
+        ]);
+        callSources['c1'] = [
+          const CallSource(id: '99', alias: 'PATCH_1'),
+          const CallSource(id: '1014706'),
+        ];
+        await relay.handleEvent('sys', upload('c1', 1));
+        expect(push.sent, hasLength(1));
+
+        callSources['c2'] = [const CallSource(id: '99', alias: 'OTHER')];
+        await relay.handleEvent('sys', upload('c2', 1));
+        expect(push.sent, hasLength(1));
+      },
+    );
+
+    test(
+      'transcript source rules look up sources when upload was missed',
+      () async {
+        addDevice('d1', [
+          ruleJson(
+            name: 'Engine keyword',
+            mode: 'keywords',
+            keywords: ['fire'],
+            sources: [
+              {'id': '2271217'},
+            ],
+          ),
+        ]);
+        callSources['c1'] = [const CallSource(id: '2271217')];
+        await relay.handleEvent('sys', transcript('c1', 1, 'Fire'));
+        expect(sourceLookups, ['sys|1|c1|null']);
+        expect(push.sent, hasLength(1));
+      },
+    );
+
+    test('rules without source filters do not look up call sources', () async {
+      addDevice('d1', [ruleJson()]);
+      await relay.handleEvent('sys', upload('c1', 1));
+      expect(sourceLookups, isEmpty);
+      expect(push.sent, hasLength(1));
     });
 
     test('malformed events are ignored', () async {
