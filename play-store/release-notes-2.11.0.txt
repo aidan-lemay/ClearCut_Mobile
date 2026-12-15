@@ -1,0 +1,8 @@
+<en-US>
+• Call cards now show each radio alias and ID.
+• Manual radio aliases from Clearcut Web appear automatically.
+• Alert rules can filter calls by radio ID or alias.
+• Keyword rules can optionally use regular expressions.
+• Pick an accent color in Settings > Appearance.
+• Transcript corrections retry when you return to the app.
+</en-US>
