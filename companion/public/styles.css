@@ -254,16 +254,17 @@ input:disabled { background: var(--page); color: var(--dim); }
 
 .tg-row { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; }
 .tg-selected { background: var(--accent-soft); }
-.tg-info { flex: 1; min-width: 0; display: block; cursor: pointer; }
-.tg-name { display: block; overflow-wrap: anywhere; }
-.tg-desc { display: block; color: var(--dim); font-size: .875rem; overflow-wrap: anywhere; }
-.tg-last-heard { display: block; color: var(--dim); font-size: .8125rem; margin-top: .1rem; }
+.tg-info { flex: 1; min-width: 0; display: block; }
+.tg-name { display: block; color: var(--accent); text-decoration: underline; overflow-wrap: anywhere; }
+.tg-desc { display: block; color: var(--dim); font-size: .875rem; overflow-wrap: anywhere; cursor: pointer; }
+.tg-last-heard { display: block; color: var(--dim); font-size: .8125rem; margin-top: .1rem; cursor: pointer; }
 .tg-open { min-height: 2rem; padding: 0 .55rem; }
 
 /* --- calls --- */
 .selected-tgs { color: var(--dim); font-size: .875rem; }
 .call-card { padding: .65rem .75rem; }
-.call-tg { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.call-tg { display: inline-block; color: var(--accent); font-weight: 600; text-decoration: underline; overflow-wrap: anywhere; }
+.call-source { color: var(--dim); font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .call-meta { color: var(--dim); font-size: .875rem; margin-top: .2rem; font-variant-numeric: tabular-nums; }
 .transcript {
   border-left: 3px solid var(--rule);

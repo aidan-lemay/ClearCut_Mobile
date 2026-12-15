@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 class CallCard extends StatelessWidget {
   final Map<String, dynamic> call;
   final String talkgroupName;
+  final Map<String, String> aliases;
   final bool highlighted;
   final bool isPlaying;
   final bool isTranscribing;
@@ -24,6 +25,7 @@ class CallCard extends StatelessWidget {
     super.key,
     required this.call,
     required this.talkgroupName,
+    this.aliases = const {},
     this.highlighted = false,
     this.isPlaying = false,
     this.isTranscribing = false,
@@ -42,6 +44,7 @@ class CallCard extends StatelessWidget {
       if (startTime != null) formatTimestamp(startTime),
       if (duration.isNotEmpty) duration,
     ].join(' | ');
+    final sourceLabels = callSourceLabels(call, aliases: aliases);
 
     return Card(
       key: highlighted ? ValueKey('highlighted-call') : null,
@@ -65,6 +68,15 @@ class CallCard extends StatelessWidget {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              for (final label in sourceLabels)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    label,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
+              if (sourceLabels.isNotEmpty) SizedBox(height: 6),
               transcriptText.isNotEmpty
                   ? Text(transcriptText, style: TextStyle(fontSize: 14))
                   : TextButton(

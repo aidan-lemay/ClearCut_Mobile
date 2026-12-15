@@ -532,6 +532,83 @@
     return typeof call.transcript === 'string' ? call.transcript : '';
   }
 
+  function callSourceId(value) {
+    const number =
+      typeof value === 'number'
+        ? Math.trunc(value)
+        : typeof value === 'string' && value.trim() !== ''
+          ? Number(value)
+          : NaN;
+    return Number.isFinite(number) && number > 0 ? String(number) : null;
+  }
+
+  function callSourcePosition(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (
+      typeof value === 'string' &&
+      value.trim() !== '' &&
+      Number.isFinite(Number(value))
+    ) {
+      return Number(value);
+    }
+    return null;
+  }
+
+  function callSourceLabels(call, aliases = {}) {
+    if (!Array.isArray(call.sourceList)) return [];
+    const sources = [];
+    let order = 0;
+    for (const item of call.sourceList) {
+      if (!item || typeof item !== 'object') continue;
+      const id = callSourceId(item.source);
+      const alias =
+        typeof item.otaAlias === 'string' && item.otaAlias.trim()
+          ? item.otaAlias.trim()
+          : null;
+      if (id == null && alias == null) continue;
+      sources.push({
+        id,
+        alias,
+        position: callSourcePosition(item.position),
+        order: order++,
+      });
+    }
+    sources.sort((a, b) => {
+      if (a.position == null && b.position == null) return a.order - b.order;
+      if (a.position == null) return 1;
+      if (b.position == null) return -1;
+      return a.position - b.position || a.order - b.order;
+    });
+    const byKey = new Map();
+    for (const source of sources) {
+      const key = source.id != null ? `id:${source.id}` : `alias:${source.alias}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, source);
+      } else if (existing.alias == null && source.alias != null) {
+        existing.alias = source.alias;
+      }
+    }
+    return [...byKey.values()].map((source) => {
+      const manual =
+        source.id != null &&
+        aliases &&
+        typeof aliases[source.id] === 'string'
+          ? aliases[source.id].trim()
+          : '';
+      const names = [];
+      if (manual) names.push(manual);
+      if (source.alias != null && source.alias !== manual) {
+        names.push(source.alias);
+      }
+      const prefix = names.join(' - ');
+      if (source.id != null) {
+        return prefix ? `${prefix} (ID ${source.id})` : `ID ${source.id}`;
+      }
+      return prefix;
+    });
+  }
+
   function mergeCalls(existing, incoming) {
     const byId = new Map(existing.map((call) => [String(call.id), call]));
     for (const raw of incoming) {
@@ -555,7 +632,10 @@
     });
   }
 
-  function callCardHtml(call, { talkgroupName, playing, transcribing }) {
+  function callCardHtml(
+    call,
+    { talkgroupName, playing, transcribing, aliases = {}, systemId = '' },
+  ) {
     const id = esc(String(call.id));
     const transcript = transcriptOf(call);
     const duration = formatDuration(call.startTime, call.endTime);
@@ -563,8 +643,19 @@
       formatTimestamp(call.startTime),
       duration,
     ].filter(Boolean).join(' | ');
+    const sources = callSourceLabels(call, aliases);
+    const talkgroup = Number(call.talkgroup);
+    const talkgroupHref =
+      systemId && Number.isInteger(talkgroup)
+        ? listenHash(systemId, [talkgroup])
+        : '';
+    const talkgroupLabel = esc(talkgroupName);
+    const talkgroupHtml = talkgroupHref
+      ? `<a class="call-tg" href="${esc(talkgroupHref)}">${talkgroupLabel}</a>`
+      : `<div class="call-tg">${talkgroupLabel}</div>`;
     return `<article class="call-card" data-call-id="${id}">
-      <div class="call-tg">${esc(talkgroupName)}</div>
+      ${talkgroupHtml}
+      ${sources.map((label) => `<div class="call-source">${esc(label)}</div>`).join('')}
       ${transcript ? `<div class="transcript">${esc(transcript)}</div>` : ''}
       <div class="call-meta">${esc(details)}</div>
       <div class="buttons">
@@ -832,6 +923,27 @@
   }
 
   let talkgroupCache = new Map();
+  const aliasCache = new Map();
+
+  async function getAliases(systemId, force = false) {
+    if (!force && aliasCache.has(systemId)) {
+      return aliasCache.get(systemId);
+    }
+    try {
+      const data = await api(
+        `/api/aliases?system=${encodeURIComponent(systemId)}`,
+      );
+      const aliases =
+        data && data.aliases && typeof data.aliases === 'object'
+          ? data.aliases
+          : {};
+      aliasCache.set(systemId, aliases);
+      return aliases;
+    } catch (error) {
+      if (aliasCache.has(systemId)) return aliasCache.get(systemId);
+      throw error;
+    }
+  }
 
   function allSystems() {
     const listed = (state.systems || []).map((system) => ({
@@ -2067,14 +2179,14 @@
                 <input type="checkbox" id="${checkboxId}" data-tg-check="${id}"
                   ${selected.has(id) ? 'checked' : ''}
                   aria-label="Select ${esc(tg.name)}">
-                <label class="tg-info" for="${checkboxId}">
-                  <span class="tg-name">${esc(tg.name)}</span>
-                  <span class="tg-desc">${esc(
+                <div class="tg-info">
+                  <a class="tg-name" href="${esc(listenHash(systemId, [id]))}">${esc(tg.name)}</a>
+                  <label class="tg-desc" for="${checkboxId}">${esc(
                     (tg.description || '').trim() ||
                       (tg.transcribe === true ? 'Transcribed' : 'No description'),
-                  )}</span>
-                  ${lastHeard ? `<span class="tg-last-heard">Last heard ${esc(lastHeard)}</span>` : ''}
-                </label>
+                  )}</label>
+                  ${lastHeard ? `<label class="tg-last-heard" for="${checkboxId}">Last heard ${esc(lastHeard)}</label>` : ''}
+                </div>
                 ${tg.transcribe === true ? '<span class="badge accent">Transcribed</span>' : ''}
                 <button type="button" class="tg-open" data-open-tg="${id}"
                   aria-label="Listen to ${esc(tg.name)}">Listen</button>
@@ -2176,6 +2288,7 @@
     const autoPlayInput = $('#auto-play', root);
 
     let calls = [];
+    let systemAliases = aliasCache.get(systemId) || {};
     let initialLoading = true;
     let loadFailed = false;
     let loadingMore = false;
@@ -2257,6 +2370,8 @@
               talkgroupName: talkgroupName(call.talkgroup),
               playing: state.playingId === String(call.id),
               transcribing: transcribing.has(String(call.id)),
+              aliases: systemAliases,
+              systemId,
             }),
           )
           .join('');
@@ -2283,6 +2398,14 @@
     }
 
     playbackListener = drawCalls;
+
+    getAliases(systemId, true)
+      .then((aliases) => {
+        if (token.cancelled) return;
+        systemAliases = aliases;
+        drawCalls();
+      })
+      .catch(() => {});
 
     async function fetchLatest() {
       try {
@@ -3909,6 +4032,7 @@
     let nextBefore = null;
     let activeSystemId = null;
     let activeTalkgroups = '';
+    let activeAliases = {};
     let activeKeyword = '';
     let progress = '';
     let error = '';
@@ -4003,6 +4127,7 @@
       nextBefore = null;
       activeSystemId = null;
       activeTalkgroups = '';
+      activeAliases = {};
       activeKeyword = keyword.trim().toLowerCase();
       progress = '';
       error = '';
@@ -4131,6 +4256,8 @@
                 `Talkgroup ${call.talkgroup}`,
               playing: state.playingId === String(call.id),
               transcribing: transcribing.has(String(call.id)),
+              aliases: activeAliases,
+              systemId,
             }),
           )
           .join('');
@@ -4264,6 +4391,13 @@
       activeTalkgroups = [...selected].join(',');
       activeKeyword = keyword.trim().toLowerCase();
       draw();
+      getAliases(activeSystemId, true)
+        .then((aliases) => {
+          if (token.cancelled || myRequest !== request) return;
+          activeAliases = aliases;
+          draw();
+        })
+        .catch(() => {});
       await loadPages(myRequest);
       if (token.cancelled || myRequest !== request) return;
       busy = false;

@@ -1,6 +1,7 @@
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
+import 'package:clearcut_mobile/services/aliases.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:flutter/material.dart';
@@ -50,6 +51,7 @@ class _ListenerPageState extends State<ListenerPage>
   bool loadMoreFailed = false;
   bool showFavorites = false;
   String transcriptQuery = '';
+  Map<String, String> _aliases = const {};
 
   /// Whether calls arriving on the live stream play as they come in.
   bool autoPlay = false;
@@ -108,7 +110,19 @@ class _ListenerPageState extends State<ListenerPage>
     _revealing = widget.highlightCallId != null;
     fetchLatestCalls().then((_) => _revealHighlightedCall());
     _loadAutoPlay();
+    _loadAliases();
     _sseService.start();
+  }
+
+  Future<void> _loadAliases() async {
+    final cached = await SystemAliases.cached(widget.currentSystem);
+    if (mounted && cached.isNotEmpty) {
+      setState(() => _aliases = cached);
+    }
+    final fresh = await SystemAliases.refresh(widget.currentSystem);
+    if (mounted && fresh != null) {
+      setState(() => _aliases = fresh);
+    }
   }
 
   Future<void> _loadAutoPlay() async {
@@ -381,6 +395,7 @@ class _ListenerPageState extends State<ListenerPage>
     final card = CallCard(
       call: call,
       talkgroupName: talkgroupName,
+      aliases: _aliases,
       highlighted: isHighlighted,
       isPlaying: callId != null && playingCallId == callId,
       isTranscribing: callId != null && transcribingCalls.contains(callId),
