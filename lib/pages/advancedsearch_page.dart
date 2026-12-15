@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_sheet.dart';
+import 'package:clearcut_mobile/services/aliases.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:clearcut_mobile/services/call_utils.dart';
@@ -81,6 +82,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
 
   List<Map<String, dynamic>> _talkgroups = [];
   bool _tgLoading = false;
+  final _aliasesBySystem = <String, Map<String, String>>{};
 
   bool get _busy => _loading || _loadingMore;
 
@@ -113,6 +115,16 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
   @override
   Future<void> onTranscribed(String callId) async {
     await _search();
+  }
+
+  Future<void> _loadAliases(String systemId) async {
+    final cached = await SystemAliases.cached(systemId);
+    if (!mounted) return;
+    setState(() => _aliasesBySystem[systemId] = cached);
+    final fresh = await SystemAliases.refresh(systemId);
+    if (mounted && fresh != null) {
+      setState(() => _aliasesBySystem[systemId] = fresh);
+    }
   }
 
   Future<void> _loadTalkgroups() async {
@@ -256,6 +268,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
       _activeKeyword = _keyword.text.trim().toLowerCase();
       _results.clear();
     });
+    _loadAliases(_activeSystemId!);
     await _loadPages(request);
     if (!mounted || request != _request) return;
     setState(() => _loading = false);
@@ -678,6 +691,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
     return CallCard(
       call: call,
       talkgroupName: talkgroup,
+      aliases: _aliasesBySystem[_activeSystemId] ?? const {},
       isPlaying: callId != null && playingCallId == callId,
       isTranscribing: callId != null && transcribingCalls.contains(callId),
       onPlay: () => togglePlayback(call),

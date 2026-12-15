@@ -15,6 +15,8 @@ dependency, `web-push`.
 - Set a start page, add hidden systems, and back up settings.
 - Web Push notifications with account-wide rules. One device receives at a
   time, and enabling on another device switches delivery.
+- Manage system-level manual radio aliases at `/admin`; both web and mobile
+  call cards show them before OTA aliases.
 
 ## Deploy with Docker Compose
 
@@ -63,6 +65,8 @@ services:
       # ALLOW_REGISTRATION: "0"
       # Web Push contact for VAPID.
       # VAPID_SUBJECT: "mailto:you@example.com"
+      # Set a strong password to enable /admin.
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
 
 volumes:
   clearcut-web-data:
@@ -170,6 +174,7 @@ Edit the environment values in your Compose file, then run
 | `TRUST_PROXY` | `0` | Set to `1` behind nginx |
 | `CORRECTIONS_URL` | relay corrections URL | Empty turns corrections off |
 | `ADMIN_SOCKET` | `$DATA_DIR/admin.sock` | Admin CLI socket; `off` disables it |
+| `ADMIN_PASSWORD` | empty | Password for `/admin`; empty hides the page and admin API |
 | `VAPID_SUBJECT` | `mailto:clearcutfeedback@aidanlemay.com` | Web Push contact; use your address or site URL |
 
 ## Manage accounts
@@ -206,6 +211,58 @@ docker exec -it clearcut-companion node admin.js passwd aidan
 The admin socket is created at `/data/admin.sock` with mode `0600`. Set
 `ADMIN_SOCKET=off` to disable it. A password reset signs the user out
 everywhere and removes their notification devices. Rules and favorites stay.
+
+## Alias admin
+
+Set `ADMIN_PASSWORD` in the Compose environment, then rebuild:
+
+```sh
+docker compose up -d --build
+```
+
+Open `/admin` on the companion site. The page is not linked from the app.
+If `ADMIN_PASSWORD` is empty, `/admin` and `/api/admin/*` return 404. Admin
+sessions last 12 hours and are kept in memory, so restarting the container
+signs you out.
+
+Manual aliases are stored per system in `companion.json`. Add rows by hand,
+or import CSV/JSON. Import replaces the selected system's table.
+
+CSV:
+
+```csv
+id,alias
+2271217,AMR17
+2241020,454
+```
+
+JSON:
+
+```json
+{
+  "aliases": {
+    "2271217": "AMR17",
+    "2241020": "454"
+  }
+}
+```
+
+Web call cards load `/api/aliases?system=<id>` and show manual aliases before
+the Clearcut OTA alias:
+
+```text
+Manual - OTA (ID 2271217)
+Manual (ID 2271217)
+OTA (ID 2271217)
+```
+
+The mobile app fetches the same endpoint and caches each system's table in
+local storage. The default base URL is `https://clearcut.k5doc.tech`. Override
+it at build time when the companion moves:
+
+```sh
+flutter build apk --release --dart-define=ALIAS_BASE_URL=https://clearcutradio.app
+```
 
 ## Web Push Notifications
 
@@ -286,6 +343,8 @@ docker start clearcut-companion
 
 - Passwords use scrypt. Session tokens are random, stored hashed, and sent in
   an HttpOnly `SameSite=Lax` cookie.
+- Alias admin sessions are in memory and sent in an HttpOnly
+  `SameSite=Strict` cookie. Login attempts are rate limited.
 - State-changing requests check the `Origin` header.
 - The server uses Node built-ins plus `web-push`. Accounts, sessions,
   favorites, notification rules, push subscriptions, and VAPID keys live in
@@ -297,7 +356,7 @@ docker start clearcut-companion
 - The admin socket is local to the container and mode `0600`. It is not
   proxied by nginx.
 - Keep `companion.json` private. It contains password hashes, sessions, push
-  endpoints, and the VAPID private key.
+  endpoints, alias tables, and the VAPID private key.
 
 ## Limits
 

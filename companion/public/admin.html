@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Clearcut Alias Admin</title>
+    <link rel="stylesheet" href="/admin.css">
+    <script src="/admin.js" defer></script>
+  </head>
+  <body>
+    <header class="admin-head">
+      <h1>Alias Admin</h1>
+      <button type="button" id="logout" hidden>Sign out</button>
+    </header>
+
+    <main class="admin-main">
+      <section id="login-panel" class="card login-card">
+        <h2>Sign in</h2>
+        <form id="login-form">
+          <label>
+            Admin password
+            <input type="password" id="password" autocomplete="current-password" required>
+          </label>
+          <button type="submit">Sign in</button>
+        </form>
+        <p id="login-error" class="error" role="alert"></p>
+      </section>
+
+      <section id="admin-panel" hidden>
+        <div class="card">
+          <div class="toolbar">
+            <label>
+              System
+              <select id="system"></select>
+            </label>
+            <button type="button" id="refresh">Refresh</button>
+            <button type="button" id="export">Export CSV</button>
+            <label class="file-button">
+              Import CSV or JSON
+              <input type="file" id="import" accept=".csv,.tsv,.txt,.json,text/csv,text/tab-separated-values,application/json">
+            </label>
+          </div>
+          <p id="status" class="status" role="status"></p>
+          <form id="add-form" class="add-form">
+            <label>
+              Radio ID
+              <input id="alias-id" inputmode="numeric" pattern="[1-9][0-9]*" placeholder="2271217" required>
+            </label>
+            <label>
+              Manual alias
+              <input id="alias-name" maxlength="80" placeholder="AMR17" required>
+            </label>
+            <button type="submit">Add or update</button>
+          </form>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Radio ID</th><th>Manual alias</th><th><span class="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <div class="table-actions">
+            <button type="button" id="save" disabled>Save table</button>
+            <button type="button" id="revert">Revert changes</button>
+          </div>
+        </div>
+
+        <p class="hint">
+          Manual aliases are stored per system and take precedence over the ID.
+          The API's OTA alias is still shown after the manual alias.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

@@ -23,6 +23,8 @@ services:
       # ALLOW_REGISTRATION: "0"
       # Web Push contact for VAPID; use your address or site URL:
       # VAPID_SUBJECT: "mailto:you@example.com"
+      # Set a strong password to enable the hidden /admin page:
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
 
 volumes:
   companion-data:

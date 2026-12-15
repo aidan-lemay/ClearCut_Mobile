@@ -7,6 +7,7 @@ const path = require('node:path');
 const { Store } = require('./lib/store');
 const { createAdminServer } = require('./lib/admin');
 const { createAccounts } = require('./lib/accounts');
+const { createAliases } = require('./lib/aliases');
 const { createClearcutProxy } = require('./lib/clearcut');
 const { createNotificationsApi } = require('./lib/notifications_api');
 const { createNotifier } = require('./lib/notifier');
@@ -38,6 +39,7 @@ const CORRECTIONS_URL =
     : process.env.CORRECTIONS_URL ||
       'https://relay.k5doc.tech/v1/corrections';
 const COOKIE_SECURE = (process.env.COOKIE_SECURE || 'auto').toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 
 function secureCookie(req) {
   if (COOKIE_SECURE === '1' || COOKIE_SECURE === 'true') return true;
@@ -51,6 +53,11 @@ function secureCookie(req) {
 }
 
 const store = new Store(DATA_DIR);
+const aliases = createAliases(store, {
+  password: ADMIN_PASSWORD,
+  secureCookie,
+  trustProxy: TRUST_PROXY,
+});
 const accounts = createAccounts(store, {
   allowRegistration: ALLOW_REGISTRATION,
   sessionMs: SESSION_MS,
@@ -138,6 +145,16 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (url.pathname === '/admin' || url.pathname === '/admin/') {
+      if (!aliases.enabled) {
+        sendError(res, 404, 'Not found.');
+        return;
+      }
+      serveStatic(req, res, new URL('/admin.html', url), PUBLIC_DIR);
+      return;
+    }
+
+    if (await aliases.handle(req, res, url)) return;
     if (await accounts.handle(req, res, url)) return;
     if (await notifications.handle(req, res, url)) return;
     if (await clearcut.handle(req, res, url)) return;
@@ -174,6 +191,11 @@ server.listen(PORT, HOST, () => {
     CORRECTIONS_URL
       ? `Corrections: ${CORRECTIONS_URL}`
       : 'Corrections: off',
+  );
+  console.log(
+    aliases.enabled
+      ? 'Alias admin: /admin'
+      : 'Alias admin: off (ADMIN_PASSWORD is unset)',
   );
   if (!ALLOW_REGISTRATION) console.log('Account creation is turned off.');
 });
