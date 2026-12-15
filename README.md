@@ -83,9 +83,10 @@ Select **Connect**, allow notifications when your phone asks, then select **Send
 Select **Add Rule**, then choose:
 
 - **What to be notified about:**
-  - **Keywords:** transcripts containing one of your keywords. Keywords are separated by commas and match whole words, ignoring case, so `fire` matches "Fire!" but not "firearm". End a keyword with `*` to match word starts, like `fire*`. Phrases like `shots fired` work too.
+  - **Keywords:** transcripts containing one of your keywords. Keywords are separated by commas and match whole words, ignoring case, so `fire` matches "Fire!" but not "firearm". End a keyword with `*` to match word starts, like `fire*`. Phrases like `shots fired` work too. Turn on **Use regular expressions** to treat each line as a case-insensitive regex instead, matched anywhere in the transcript.
   - **Transcripts:** every transcribed call.
   - **Every call:** every call as it comes in, updated with its transcript if it gets one.
+- **From radios (optional):** restrict a rule to calls from specific radios. Enter IDs or aliases separated by commas, such as `AMR17, 2271217`. Known manual aliases are resolved to their ID; other text matches the call's OTA alias. Leave it blank for any radio. A call with multiple radios matches when any one of them matches.
 - **System and talkgroups:** search the list, or use **From favorite** to add a favorite's talkgroups. Transcripts only exist for talkgroups marked with a green tick, so the keyword and transcript options never fire for the others; the editor warns about this.
 
 Switch a rule off to stop it without deleting it.

@@ -57,6 +57,7 @@ class FakeApi {
   // Talkgroups for particular systems; others get [talkgroups].
   final talkgroupsBySystem = <String, List<Map<String, dynamic>>>{};
   final talkgroupSystems = <String?>[];
+  final aliasesBySystem = <String, Map<String, String>>{};
   List<Map<String, dynamic>> latestCalls = [];
   // Handed out one per before_ts request, then empty: the end of history.
   List<List<Map<String, dynamic>>> olderPages = [];
@@ -129,7 +130,13 @@ class FakeApi {
 
     Object? body;
     var status = 200;
-    if (path.endsWith('/systems')) {
+    if (path.endsWith('/aliases')) {
+      final system = request.url.queryParameters['system'] ?? '';
+      body = {
+        'system': system,
+        'aliases': aliasesBySystem[system] ?? {},
+      };
+    } else if (path.endsWith('/systems')) {
       body = systems;
     } else if (path.endsWith('/talkgroups')) {
       final system = request.url.queryParameters['system'];
@@ -204,6 +211,8 @@ AlertRule alertRule({
   String name = 'Fires',
   AlertMode mode = AlertMode.keywords,
   List<String> keywords = const ['fire'],
+  bool keywordRegex = false,
+  List<AlertSource> sources = const [],
 }) =>
     AlertRule(
       name: name,
@@ -214,6 +223,8 @@ AlertRule alertRule({
       ],
       mode: mode,
       keywords: keywords,
+      keywordRegex: keywordRegex,
+      sources: sources,
     );
 
 Map<String, dynamic> favoriteOf(int id) => {
@@ -827,6 +838,43 @@ void main() {
     test('keywords are split on commas without blanks or repeats', () {
       expect(parseKeywords('fire, , Fire,shots  fired ,*, mva*'),
           ['fire', 'shots  fired', 'mva*']);
+    });
+
+    test('regular expression keywords are one per line', () {
+      expect(
+        parseKeywords('fire|smoke\n mva\\d+ \n\nfire|smoke', regex: true),
+        ['fire|smoke', 'mva\\d+'],
+      );
+    });
+
+    test('radio filters resolve manual aliases and keep unknown aliases', () {
+      final sources = parseAlertSources(
+        'AMR17, 2271217, PATCH_1',
+        {'2271217': 'AMR17', '1014706': 'Other'},
+      );
+      expect(sources.map((source) => source.toJson()).toList(), [
+        {'id': '2271217', 'alias': 'AMR17'},
+        {'alias': 'PATCH_1'},
+      ]);
+      expect(sources.first.label, 'AMR17 (ID 2271217)');
+    });
+
+    test('alert rules keep regex and radio filters through JSON', () {
+      final rule = alertRule(
+        keywordRegex: true,
+        keywords: ['fire|smoke'],
+        sources: const [AlertSource(id: '2271217', alias: 'AMR17')],
+      );
+      final copy = AlertRule.fromJson(jsonDecode(jsonEncode(rule.toJson())));
+      expect(copy.keywordRegex, isTrue);
+      expect(copy.keywords, ['fire|smoke']);
+      expect(copy.sources.single.label, 'AMR17 (ID 2271217)');
+      expect(copy.summary,
+          'Regex: fire|smoke · Dispatch on Test System · From AMR17 (ID 2271217)');
+
+      final bad = rule.toJson();
+      bad['keywords'] = ['('];
+      expect(() => AlertRule.fromJson(bad), throwsFormatException);
     });
 
     test('notification IDs are stable and positive', () {
@@ -1771,6 +1819,53 @@ void main() {
           await tester.scrollUntilVisible(
               find.text('Keywords: fire, mva* · Fire on Test System'), 200,
               scrollable: find.byType(Scrollable).first);
+          await finishMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a rule can filter by radio and use regular expressions',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi()
+          ..aliasesBySystem['sys'] = {'2271217': 'AMR17'};
+        await http.runWithClient(() async {
+          await pumpSettings(tester);
+          final controller = tester
+              .element(find.byType(SettingsPage))
+              .read<MyAppState>()
+              .notifications;
+          await controller.connect('relay.test', null, 'good-key');
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(find.text('Add Rule'), 200,
+              scrollable: find.byType(Scrollable).first);
+          await tester.tap(find.text('Add Rule'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Use regular expressions'));
+          await tester.pump();
+          await tester.enterText(find.widgetWithText(TextField, 'Keywords'),
+              'fire|smoke\nmva\\d+');
+          await tester.tap(find.byType(DropdownButtonFormField<String>));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Test System').last);
+          await tester.pumpAndSettle();
+          await tester.enterText(
+              find.widgetWithText(TextField, 'From radios (optional)'),
+              'AMR17, PATCH_1');
+          await tester.scrollUntilVisible(find.text('Fire'), 200,
+              scrollable: find.byType(Scrollable).first);
+          await tester.tap(find.text('Fire'));
+          await tester.pump();
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+
+          final rule = api.relayPuts.last['rules'].single;
+          expect(rule['keywordRegex'], isTrue);
+          expect(rule['keywords'], ['fire|smoke', 'mva\\d+']);
+          expect(rule['sources'], [
+            {'id': '2271217', 'alias': 'AMR17'},
+            {'alias': 'PATCH_1'},
+          ]);
           await finishMessages(tester);
         }, () => api.client);
       });

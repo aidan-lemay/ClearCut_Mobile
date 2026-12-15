@@ -14,7 +14,8 @@ dependency, `web-push`.
 - Search historical calls by system, talkgroup, time range, and keyword.
 - Set a start page, add hidden systems, and back up settings.
 - Web Push notifications with account-wide rules. One device receives at a
-  time, and enabling on another device switches delivery.
+  time, and enabling on another device switches delivery. Rules can be
+  limited to radio IDs/aliases and keywords can use regular expressions.
 - Manage system-level manual radio aliases at `/admin`; both web and mobile
   call cards show them before OTA aliases.
 
@@ -294,6 +295,14 @@ How it works:
 Use **Import Mobile Rules** to load an **Export Alert Rules** file from
 Clearcut Mobile. Rules are added after your current ones, or replace them;
 duplicate rules are skipped.
+
+Alert rules can include an optional **From radios** filter with IDs or
+aliases, and keyword rules can use regular expressions. Manual aliases from
+the system's alias table resolve to IDs when the rule is saved. Because live
+Clearcut stream events omit `sourceList`, the notifier looks up source
+details through the calls API only for talkgroups watched by source-filtered
+rules, then caches them for the transcript event. A call with multiple radios
+matches if any source matches.
 
 Requirement: HTTPS, or localhost for testing. The browser's push service may
 be unreachable on a restricted network.

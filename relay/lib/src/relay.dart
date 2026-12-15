@@ -4,7 +4,16 @@ import 'package:collection/collection.dart';
 
 import 'push.dart';
 import 'rules.dart';
+import 'sources.dart';
 import 'store.dart';
+
+typedef CallSourceLoader =
+    Future<List<CallSource>?> Function(
+      String systemId,
+      int talkgroupId,
+      String callId,
+      int? startTime,
+    );
 
 /// A live connection to one system's call stream.
 abstract class EventStream {
@@ -55,14 +64,17 @@ class Relay {
   final RelayStore store;
   final PushSender push;
   final StreamFactory streamFactory;
+  final CallSourceLoader sourceLoader;
   DateTime Function() now;
 
   Relay(
     this.store,
     this.push, {
     this.streamFactory = clearcutStream,
+    CallSourceLoader? sourceLoader,
     DateTime Function()? now,
-  }) : now = now ?? DateTime.now;
+  }) : sourceLoader = sourceLoader ?? fetchCallSources,
+       now = now ?? DateTime.now;
 
   final _streams = <String, (Set<int>, EventStream)>{};
   final _timers = <Timer>[];
@@ -74,6 +86,11 @@ class Relay {
   /// Calls that were already pushed, per phone, so a repeated event isn't
   /// pushed twice.
   final _pushed = <String>{};
+
+  /// Source IDs and OTA aliases for recent calls. Upload events don't carry
+  /// sourceList, so this connects the earlier upload lookup to the later
+  /// transcript.
+  final _callSources = <String, List<CallSource>>{};
 
   Map<String, Set<int>> get watchedTalkgroups {
     final watched = <String, Set<int>>{};
@@ -141,6 +158,45 @@ class Relay {
     }
   }
 
+  bool _needsSources(String system, int talkgroup, DateTime time) {
+    for (final device in store.devices.values) {
+      if (!device.isActive(time)) continue;
+      for (final rule in device.rules) {
+        if (rule.sources.isNotEmpty && rule.watches(system, talkgroup)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void _rememberSources(String callId, List<CallSource> sources) {
+    _callSources[callId] = sources;
+    if (_callSources.length > _recentCallLimit) {
+      _callSources.remove(_callSources.keys.first);
+    }
+  }
+
+  Future<List<CallSource>?> _sourcesFor(
+    String system,
+    int talkgroup,
+    String callId,
+    int? startTime,
+  ) async {
+    final cached = _callSources[callId];
+    if (cached != null) return cached;
+    try {
+      final sources = await sourceLoader(system, talkgroup, callId, startTime);
+      if (sources != null) {
+        _rememberSources(callId, sources);
+        return sources;
+      }
+    } catch (error) {
+      print('Could not look up sources for call $callId: $error');
+    }
+    return null;
+  }
+
   void _remember(String callId, String rootId) {
     _rootCallIds[callId] = rootId;
     if (_rootCallIds.length > _recentCallLimit) {
@@ -193,6 +249,10 @@ class Relay {
 
     final rootId = _rootCallIds[callId] ?? callId;
     final time = now();
+    List<CallSource>? sources;
+    if (_needsSources(system, talkgroup, time)) {
+      sources = await _sourcesFor(system, talkgroup, callId, startTime);
+    }
     final sends = <Future<void>>[];
 
     for (final device in store.devices.values.toList()) {
@@ -202,6 +262,7 @@ class Relay {
       final keywords = <String>{};
       for (final rule in device.rules) {
         if (!rule.watches(system, talkgroup)) continue;
+        if (!rule.matchesSources(sources ?? const [])) continue;
         if (kind == 'call') {
           if (rule.mode == RuleMode.all) matched.add(rule);
         } else if (rule.mode == RuleMode.keywords) {
