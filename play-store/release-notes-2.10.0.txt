@@ -1,5 +1,5 @@
 <en-US>
-• Call cards now show each radio alias and source ID.
+• Call cards now show each radio alias and ID.
 • Manual radio aliases from Clearcut Web appear automatically.
 • Pick an accent color in Settings > Appearance.
 • Transcript corrections retry when you return to the app.
