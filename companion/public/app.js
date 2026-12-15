@@ -2695,47 +2695,121 @@
       `/api/clearcut/stream?system=${encodeURIComponent(systemId)}` +
       `&talkgroup=${tgIds.join(',')}`;
     let openedBefore = false;
-    const events = new EventSource(streamUrl);
-    events.onopen = () => {
-      if (openedBefore) fetchLatest();
-      openedBefore = true;
-    };
-    events.onmessage = (event) => {
-      let data;
-      try {
-        data = JSON.parse(event.data);
-      } catch {
-        return;
+    let streamStopped = false;
+    let events = null;
+    let retryTimer = null;
+    let retryDelay = 1000;
+
+    function scheduleReconnect() {
+      if (streamStopped) return;
+      const delay = retryDelay;
+      retryDelay = Math.min(retryDelay * 2, 30000);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        openStream();
+      }, delay);
+    }
+
+    function openStream() {
+      if (streamStopped) return;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (events) {
+        const previous = events;
+        events = null;
+        previous.close();
       }
-      if (data.upload && typeof data.upload === 'object') {
-        const liveCall = normalizeCall(data.upload);
-        calls = mergeCalls(calls, [liveCall]);
-        initialLoading = false;
-        if (
-          state.autoPlay &&
-          liveCall.audioFile &&
-          state.playingId !== String(liveCall.id)
-        ) {
-          playCall(liveCall);
+      const source = new EventSource(streamUrl);
+      events = source;
+      source.onopen = () => {
+        if (events !== source) return;
+        retryDelay = 1000;
+        if (openedBefore) fetchLatest();
+        openedBefore = true;
+      };
+      source.onmessage = (event) => {
+        if (events !== source) return;
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          return;
         }
-        drawAll();
-      } else if (data.transcript && typeof data.transcript === 'object') {
-        const index = calls.findIndex(
-          (call) => String(call.id) === String(data.transcript.callId),
-        );
-        if (index >= 0) {
-          calls[index] = {
-            ...calls[index],
-            transcript:
-              typeof data.transcript.text === 'string'
-                ? data.transcript.text
-                : '',
-          };
+        if (data.upload && typeof data.upload === 'object') {
+          const liveCall = normalizeCall(data.upload);
+          calls = mergeCalls(calls, [liveCall]);
+          initialLoading = false;
+          if (
+            state.autoPlay &&
+            liveCall.audioFile &&
+            state.playingId !== String(liveCall.id)
+          ) {
+            playCall(liveCall);
+          }
           drawAll();
+        } else if (data.transcript && typeof data.transcript === 'object') {
+          const index = calls.findIndex(
+            (call) => String(call.id) === String(data.transcript.callId),
+          );
+          if (index >= 0) {
+            calls[index] = {
+              ...calls[index],
+              transcript:
+                typeof data.transcript.text === 'string'
+                  ? data.transcript.text
+                  : '',
+            };
+            drawAll();
+          }
         }
+      };
+      source.onerror = () => {
+        if (events !== source) return;
+        events = null;
+        source.close();
+        openedBefore = true;
+        scheduleReconnect();
+      };
+    }
+
+    function reconnectNow() {
+      if (streamStopped) return;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      retryDelay = 1000;
+      openedBefore = false;
+      openStream();
+      fetchLatest();
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') reconnectNow();
+    }
+    function onPageShow(event) {
+      if (event.persisted) reconnectNow();
+    }
+    function onOnline() {
+      reconnectNow();
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pageshow', onPageShow);
+    openStream();
+    token.add(() => {
+      streamStopped = true;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (events) {
+        const current = events;
+        events = null;
+        current.close();
       }
-    };
-    token.add(() => events.close());
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pageshow', onPageShow);
+    });
     updateFavoriteButton();
   }
 
