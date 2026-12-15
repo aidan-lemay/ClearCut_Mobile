@@ -200,6 +200,8 @@ dart test
 flutter build apk --release
 ```
 
+Manual radio aliases are loaded from the companion site, by default `https://clearcut.k5doc.tech`. If the companion moves, override it at build time with `--dart-define=ALIAS_BASE_URL=https://your-companion.example`.
+
 The APK is written to `build/app/outputs/flutter-apk/app-release.apk`. To install it on a connected phone, run:
 
 ```sh

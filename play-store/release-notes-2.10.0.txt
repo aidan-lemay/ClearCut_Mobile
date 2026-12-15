@@ -1,0 +1,8 @@
+<en-US>
+• Call cards now show each radio alias and ID.
+• Manual radio aliases from Clearcut Web appear automatically.
+• Pick an accent color in Settings > Appearance.
+• Transcript corrections retry when you return to the app.
+• The correction editor supports up to 4,000 characters.
+• Auto-play is now below the call search, and bugs were fixed.
+</en-US>

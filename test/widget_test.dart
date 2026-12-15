@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/advancedsearch_page.dart';
+import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_page.dart';
 import 'package:clearcut_mobile/pages/info_page.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
@@ -505,6 +506,25 @@ void main() {
       expect(normalizeCall(call('1', 1, transcript: {}))['transcript'], '');
     });
 
+    test('source labels are sorted, deduplicated, and never use ID 0', () {
+      final labels = callSourceLabels({
+        ...call('a', 10),
+        'sourceList': [
+          {'source': 0, 'otaAlias': null, 'position': 0},
+          {'source': 2271217, 'otaAlias': 'AMR17', 'position': 2.2},
+          {'source': 0, 'otaAlias': 'GATE_DO', 'position': 1.0},
+          {'source': 2271217, 'otaAlias': null, 'position': 0.5},
+          {'source': 1014706, 'otaAlias': null, 'position': 3.0},
+        ],
+      });
+      expect(labels, [
+        'AMR17 (ID 2271217)',
+        'GATE_DO',
+        'ID 1014706',
+      ]);
+      expect(callSourceLabels({}), isEmpty);
+    });
+
     test('merging dedupes by id and sorts newest first', () {
       final merged = mergeCalls(
         [normalizeCall(call('a', 10))],
@@ -574,6 +594,38 @@ void main() {
       final saved = jsonDecode(prefs.getString('favorites')!) as List;
       expect(saved.map((f) => f['talkgroups'][0]['id']), [2, 1, 3]);
     }, () => FakeApi().client);
+  });
+
+  testWidgets('call card lists each source on its own line', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: CallCard(
+          call: {
+            ...call('a', 10, transcript: 'Engine 12 responding.'),
+            'sourceList': [
+              {'source': 2271217, 'otaAlias': 'AMR17', 'position': 0},
+              {'source': 0, 'otaAlias': 'GATE_DO', 'position': 1},
+              {'source': 1014706, 'otaAlias': null, 'position': 2},
+              {'source': 0, 'otaAlias': null, 'position': 3},
+            ],
+          },
+          talkgroupName: 'Dispatch',
+          onPlay: () {},
+          onTranscribe: () {},
+          onLongPress: () {},
+        ),
+      ),
+    ));
+
+    final amr = find.text('AMR17 (ID 2271217)');
+    final gate = find.text('GATE_DO');
+    final id = find.text('ID 1014706');
+    expect(amr, findsOneWidget);
+    expect(gate, findsOneWidget);
+    expect(id, findsOneWidget);
+    expect(find.textContaining('ID 0'), findsNothing);
+    expect(tester.getTopLeft(amr).dy, lessThan(tester.getTopLeft(gate).dy));
+    expect(tester.getTopLeft(gate).dy, lessThan(tester.getTopLeft(id).dy));
   });
 
   group('SSE parsing', () {

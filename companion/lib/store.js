@@ -75,6 +75,7 @@ class Store {
       sessions: {},
       favorites: {},
       notifications: {},
+      aliases: {},
       vapid: null,
     };
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -109,6 +110,12 @@ class Store {
       notifications:
         parsed.notifications && typeof parsed.notifications === 'object'
           ? parsed.notifications
+          : {},
+      aliases:
+        parsed.aliases &&
+        typeof parsed.aliases === 'object' &&
+        !Array.isArray(parsed.aliases)
+          ? parsed.aliases
           : {},
       vapid:
         parsed.vapid &&
@@ -450,6 +457,31 @@ class Store {
       delete this.data.sessions[key];
       this.save();
     }
+  }
+
+  /** A system's manual radio aliases and when they last changed. */
+  aliasTable(systemId) {
+    const table = this.data.aliases[systemId];
+    if (!table || typeof table !== 'object' || Array.isArray(table)) {
+      return { updatedAt: null, aliases: {} };
+    }
+    return {
+      updatedAt:
+        typeof table.updatedAt === 'string' ? table.updatedAt : null,
+      aliases:
+        table.aliases &&
+        typeof table.aliases === 'object' &&
+        !Array.isArray(table.aliases)
+          ? table.aliases
+          : {},
+    };
+  }
+
+  setAliases(systemId, aliases) {
+    const updatedAt = new Date().toISOString();
+    this.data.aliases[systemId] = { updatedAt, aliases };
+    this.save();
+    return { updatedAt, aliases };
   }
 
   favoritesFor(userId) {
