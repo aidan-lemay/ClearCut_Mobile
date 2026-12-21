@@ -8,6 +8,19 @@ class HttpError extends Error {
   }
 }
 
+/** Node's fetch reports every network failure as "fetch failed"; include the cause. */
+function errorDetails(error) {
+  const message = (error && error.message) || String(error);
+  const cause = error && error.cause;
+  if (!cause) return message;
+  const detail =
+    cause.code ||
+    cause.message ||
+    (Array.isArray(cause.errors) && cause.errors[0] && cause.errors[0].code) ||
+    String(cause);
+  return `${message}: ${detail}`;
+}
+
 function sendJson(res, status, body, headers = {}) {
   if (res.headersSent) return;
   const text = JSON.stringify(body);
@@ -124,6 +137,7 @@ function sameOrigin(req) {
 
 module.exports = {
   HttpError,
+  errorDetails,
   sendJson,
   sendError,
   readBody,

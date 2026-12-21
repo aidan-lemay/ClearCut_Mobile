@@ -3,6 +3,7 @@
 const { Readable } = require('node:stream');
 const {
   HttpError,
+  errorDetails,
   sendJson,
   sendError,
   readJson,
@@ -83,7 +84,8 @@ async function proxyJson(res, url, timeoutMs = 20000) {
     upstream = await fetchUpstream(url, {
       headers: { Accept: 'application/json' },
     }, timeoutMs);
-  } catch {
+  } catch (error) {
+    console.error(`Clearcut ${url.pathname}: ${errorDetails(error)}`);
     sendError(res, 502, "Couldn't reach Clearcut.");
     return;
   }

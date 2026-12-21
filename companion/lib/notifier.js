@@ -7,6 +7,7 @@ const {
   watches,
   cap,
 } = require('./rules');
+const { errorDetails } = require('./http');
 
 const DEFAULT_CLEARCUT_BASE = 'https://clearcutradio.app';
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -91,7 +92,7 @@ function createNotifier({
     } catch (error) {
       console.error(
         `Notifications: source lookup for ${system}/${talkgroup} call ` +
-          `${callId}: ${error.message || error}`,
+          `${callId}: ${errorDetails(error)}`,
       );
       return null;
     } finally {
@@ -263,7 +264,7 @@ function createNotifier({
       }
     } catch (error) {
       if (!stream.stopped && !stopped) {
-        console.error(`Notifications: ${system} stream: ${error.message}`);
+        console.error(`Notifications: ${system} stream: ${errorDetails(error)}`);
       }
     } finally {
       clearTimeout(connectTimer);

@@ -12,9 +12,12 @@ COPY public ./public
 RUN mkdir -p /data && chown node:node /data
 
 USER node
+# Clearcut is behind Cloudflare, which publishes AAAA records. Prefer IPv4
+# when the container has no IPv6 route, so Node 24 fetch does not time out.
 ENV PORT=8081 \
     HOST=0.0.0.0 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    NODE_OPTIONS=--dns-result-order=ipv4first
 EXPOSE 8081
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
