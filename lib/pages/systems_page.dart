@@ -92,6 +92,7 @@ class _MySystemsPageState extends State<MySystemsPage> {
         leading: Builder(
           builder: (context) => IconButton(
             icon: Icon(Icons.menu),
+            tooltip: 'Open menu',
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
@@ -149,16 +150,17 @@ class _MySystemsPageState extends State<MySystemsPage> {
                 Navigator.pop(context);
               },
             ),
-            // ListTile(
-            //   leading: Icon(Icons.code),
-            //   title: Text('Advanced Search'),
-            //   onTap: () {
-            //     setState(() {
-            //       selectedIndex = 3;
-            //     });
-            //     Navigator.pop(context);
-            //   },
-            // ),
+            ListTile(
+              leading: Icon(Icons.search),
+              title: Text('Advanced Search'),
+              onTap: () {
+                setState(() {
+                  selectedIndex = 3;
+                  showFavorites = false;
+                });
+                Navigator.pop(context);
+              },
+            ),
             ListTile(
               leading: Icon(Icons.settings),
               title: Text('Settings'),

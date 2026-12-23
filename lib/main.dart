@@ -1,25 +1,22 @@
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
+import 'package:clearcut_mobile/services/apns_push.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
 import 'package:clearcut_mobile/services/notifications.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
+import 'package:clearcut_mobile/services/theme_color.dart';
 import 'package:clearcut_mobile/services/transcript_corrections.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:collection/collection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
-
-const apiTimeout = Duration(seconds: 15);
-
-// A transcribe request may not return until the server has finished the work.
-const transcribeTimeout = Duration(seconds: 90);
-
-// Call audio is small, but allow for a slow mobile connection.
-const audioDownloadTimeout = Duration(seconds: 60);
+import 'dart:io';
 
 /* Clearcut API Paths:
 Audio: https://audio.clearcutradio.app/audio/[SYSTEM NAME]/[TGID]/[FILE NAME]
@@ -37,7 +34,16 @@ final navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final push = FirebasePushService();
+  final PushService push =
+      Platform.isIOS ? ApnsPushService() : FirebasePushService();
+  push.onTap.listen((data) {
+    final target = AlertTarget.fromPayload(jsonEncode(data));
+    if (target != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        openAlertTarget(target);
+      });
+    }
+  });
   await push.init();
   try {
     await initAlertNotifications(onTap: openAlertTarget);
@@ -64,6 +70,7 @@ void openAlertTarget(AlertTarget target) {
       ],
       currentSystem: target.systemId,
       highlightCallId: target.callId,
+      highlightStartTime: target.startTime,
     ),
   ));
 }
@@ -83,31 +90,52 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (context) => MyAppState(push: push),
-      child: MaterialApp(
-        navigatorKey: navigatorKey,
-        title: 'Clearcut Mobile',
-        themeMode: ThemeMode.dark,
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.greenAccent,
-            brightness: Brightness.dark,
-          ),
-          textTheme: ThemeData.light().textTheme,
-        ),
-        darkTheme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.greenAccent,
-            brightness: Brightness.dark,
-          ),
-          textTheme: ThemeData.dark().textTheme,
-        ),
-        home: MySystemsPage(openStartPage: openStartPage),
+      child: Consumer<MyAppState>(
+        builder: (context, appState, _) {
+          final theme = appTheme(appState.themeColor);
+          return MaterialApp(
+            navigatorKey: navigatorKey,
+            title: 'Clearcut Mobile',
+            themeMode: ThemeMode.dark,
+            theme: theme,
+            darkTheme: theme,
+            home: PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, result) async {
+                if (didPop) return;
+                final context = navigatorKey.currentContext;
+                if (context == null) return;
+                final exit = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text('Exit app?'),
+                    content: Text('Are you sure you want to exit?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(false),
+                        child: Text('Cancel'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(true),
+                        child: Text('Exit'),
+                      ),
+                    ],
+                  ),
+                );
+                if (exit == true) {
+                  SystemNavigator.pop();
+                }
+              },
+              child: MySystemsPage(openStartPage: openStartPage),
+            ),
+          );
+        },
       ),
     );
   }
 }
 
-class MyAppState extends ChangeNotifier {
+class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   dynamic current;
   List<dynamic>? apiData;
   bool systemsFailed = false;
@@ -116,6 +144,9 @@ class MyAppState extends ChangeNotifier {
   /// Systems the user added by ID because the systems list doesn't include
   /// them. Each is `{'id': ..., 'name': ...}`, where the name may be empty.
   var hiddenSystems = <Map<String, dynamic>>[];
+
+  /// The color the app's theme is built from.
+  AppThemeColor themeColor = AppThemeColor.green;
 
   final NotificationController notifications;
 
@@ -128,19 +159,41 @@ class MyAppState extends ChangeNotifier {
               (Object error) =>
                   print('Error updating notification categories: $error')),
         ) {
+    WidgetsBinding.instance.addObserver(this);
     fetchSystems();
     loadFavorites();
     loadHiddenSystems();
     notifications.load();
-    // Corrections made offline, or while the relay was busy, go now.
-    TranscriptCorrections.sendPending().catchError((Object error) {
-      print('Error sending corrections: $error');
-      return <String, SendOutcome>{};
+    _retryCorrections();
+    AppThemeColor.load().then((loaded) {
+      themeColor = loaded;
+      notifyListeners();
     });
     startPageLoaded = StartPage.load().then((loaded) {
       startPage = loaded;
       notifyListeners();
     });
+  }
+
+  /// Sends corrections queued while offline or while the relay was busy.
+  /// Runs at startup and whenever the app returns to the foreground.
+  void _retryCorrections() {
+    TranscriptCorrections.sendPending().catchError((Object error) {
+      print('Error sending corrections: $error');
+      return <String, SendOutcome>{};
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _retryCorrections();
+  }
+
+  Future<void> setThemeColor(AppThemeColor color) async {
+    if (themeColor == color) return;
+    themeColor = color;
+    notifyListeners();
+    await color.save();
   }
 
   /// The page the app opens on. [startPageLoaded] completes once it's been
@@ -156,6 +209,7 @@ class MyAppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     notifications.dispose();
     super.dispose();
   }

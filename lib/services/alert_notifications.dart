@@ -30,11 +30,16 @@ class AlertTarget {
   final String talkgroupName;
   final String? callId;
 
+  /// When the call started, in epoch seconds. Missing from notifications
+  /// posted by older versions of the app.
+  final int? startTime;
+
   AlertTarget({
     required this.systemId,
     required this.talkgroupId,
     required this.talkgroupName,
     this.callId,
+    this.startTime,
   });
 
   static AlertTarget? fromPayload(String? payload) {
@@ -48,6 +53,7 @@ class AlertTarget {
         talkgroupId: talkgroupId,
         talkgroupName: json['talkgroupName'] as String? ?? 'Talkgroup',
         callId: json['callId'] as String?,
+        startTime: int.tryParse('${json['startTime']}'),
       );
     } on FormatException {
       return null;
@@ -57,6 +63,9 @@ class AlertTarget {
 
 Future<void> initAlertNotifications(
     {void Function(AlertTarget target)? onTap}) async {
+  // iOS remote notifications are presented by the system and handled by the
+  // native APNs bridge. The local plugin is only used on Android.
+  if (defaultTargetPlatform == TargetPlatform.iOS) return;
   await _plugin.initialize(
     settings: InitializationSettings(
       android: AndroidInitializationSettings('@drawable/ic_stat_alert'),
@@ -70,12 +79,14 @@ Future<void> initAlertNotifications(
 
 /// The notification the app was opened from, if any.
 Future<AlertTarget?> launchAlertTarget() async {
+  if (defaultTargetPlatform == TargetPlatform.iOS) return null;
   final details = await _plugin.getNotificationAppLaunchDetails();
   if (details?.didNotificationLaunchApp != true) return null;
   return AlertTarget.fromPayload(details!.notificationResponse?.payload);
 }
 
 Future<bool> requestAlertPermission() async {
+  if (defaultTargetPlatform == TargetPlatform.iOS) return false;
   final android = _plugin.resolvePlatformSpecificImplementation<
       AndroidFlutterLocalNotificationsPlugin>();
   return await android?.requestNotificationsPermission() ?? false;
@@ -181,6 +192,8 @@ AndroidNotificationChannel? pickAlertChannel(
 }
 
 Future<void> showAlert(Map<String, String> data) async {
+  // iOS presents the remote alert itself.
+  if (defaultTargetPlatform == TargetPlatform.iOS) return;
   final (:title, :body, :summary) = describeAlert(data);
   final startTime = int.tryParse(data['startTime'] ?? '');
   // A call and its later transcript share an ID, so the transcript replaces
@@ -215,6 +228,7 @@ Future<void> showAlert(Map<String, String> data) async {
             'talkgroupId': data['talkgroupId'],
             'talkgroupName': data['talkgroupName'],
             'callId': data['callId'],
+            'startTime': data['startTime'],
           }),
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(

@@ -45,20 +45,37 @@ class _ServeCommand extends Command<void> {
       env['FCM_CREDENTIALS'] ??
           '${_dataDir.path}/firebase-service-account.json',
     );
-    final PushSender push;
+    FcmPushSender? android;
     if (credentials.existsSync()) {
-      push = await FcmPushSender.fromFile(credentials);
+      android = await FcmPushSender.fromFile(credentials);
       print(
-        'Sending pushes with Firebase project '
-        '${(push as FcmPushSender).projectId}',
+        'Sending Android pushes with Firebase project ${android.projectId}',
       );
     } else {
-      push = LogPushSender();
       print(
-        'No Firebase key at ${credentials.path}, so pushes are only '
+        'No Firebase key at ${credentials.path}, so Android pushes are only '
         'logged, not sent.',
       );
     }
+
+    ApnsPushSender? ios;
+    try {
+      final apns = ApnsConfig.fromEnvironment(env, _dataDir);
+      if (apns != null) {
+        ios = ApnsPushSender(apns);
+        print('Sending iOS pushes with APNs topic ${apns.topic}');
+      } else {
+        print(
+          'No APNs key at '
+          '${env['APNS_KEY_PATH'] ?? '${_dataDir.path}/apns-auth-key.p8'}, '
+          'so iOS pushes are only logged, not sent.',
+        );
+      }
+    } on FormatException catch (error) {
+      print('APNs is not configured: ${error.message}');
+    }
+    final push = MultiPushSender(android: android, ios: ios);
+    print('Push senders: ${push.kind}');
 
     final relay = Relay(store, push)..start();
     final maxDevices =

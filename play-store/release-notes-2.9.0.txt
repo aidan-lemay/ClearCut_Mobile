@@ -1,0 +1,7 @@
+<en-US>
+• Pick an accent color in Settings > Appearance.
+• Transcript corrections now retry automatically when you return to the app.
+• The correction editor now supports up to 4,000 characters.
+• Auto-play is now easier to find below the call search.
+• Bug fixes and performance improvements.
+</en-US>

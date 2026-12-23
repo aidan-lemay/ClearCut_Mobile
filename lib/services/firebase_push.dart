@@ -6,12 +6,13 @@ import 'package:flutter/widgets.dart';
 
 /// Push through Firebase Cloud Messaging. Only works in builds that include
 /// `android/app/google-services.json`; see the README.
-class FirebasePushService implements PushService {
+class FirebasePushService extends PushService {
   bool _available = false;
 
   @override
   bool get available => _available;
 
+  @override
   Future<void> init() async {
     try {
       await Firebase.initializeApp();

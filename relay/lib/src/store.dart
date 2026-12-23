@@ -42,6 +42,13 @@ class Device {
   final String id;
   final String keyId;
   String token;
+
+  /// `android` for FCM, `ios` for APNs. Older records are Android.
+  String platform;
+
+  /// APNs endpoint for iOS devices: `sandbox` or `production`.
+  String environment;
+
   List<Rule> rules;
 
   /// Paused with no [pausedUntil] means paused until the phone resumes.
@@ -55,6 +62,8 @@ class Device {
     required this.keyId,
     required this.token,
     required this.rules,
+    this.platform = 'android',
+    this.environment = 'production',
     this.paused = false,
     this.pausedUntil,
     required this.updated,
@@ -68,6 +77,8 @@ class Device {
     id: json['id'],
     keyId: json['keyId'],
     token: json['token'],
+    platform: json['platform'] as String? ?? 'android',
+    environment: json['environment'] as String? ?? 'production',
     rules: [for (final rule in json['rules']) Rule.fromJson(rule)],
     paused: json['paused'] ?? false,
     pausedUntil: _date(json['pausedUntil']),
@@ -79,6 +90,8 @@ class Device {
     'id': id,
     'keyId': keyId,
     'token': token,
+    'platform': platform,
+    'environment': environment,
     'rules': [for (final rule in rules) rule.toJson()],
     'paused': paused,
     'pausedUntil': pausedUntil?.toUtc().toIso8601String(),
