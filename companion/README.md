@@ -333,7 +333,7 @@ The companion has these operational limits.
 - Web Push cannot use per-rule custom sounds, Android channels, or Do Not Disturb overrides.
 - There is no self-service password reset. An administrator resets passwords with `node admin.js passwd`.
 - Transcript corrections are queued in the browser when the relay is unreachable, then retried later.
-- Favorites saved while logged out stay in that browser's `localStorage`. Export them or copy them into an account before changing browsers.
+- Favorites saved while logged out stay in that browser's `localStorage`. Signing out asks whether to keep the account favorites in the browser or return to those local favorites. Export them or copy them into an account before changing browsers.
 
 ## Explanation
 

@@ -22,7 +22,7 @@ When you create an account or sign in, the app sends your username, password and
 
 The app syncs favorites with your account when you sign in, when you change favorites, and when you open the app. If the phone and account copies differ, the app asks whether to keep your account favorites, keep your phone favorites, or merge them.
 
-Sign out under **Settings > Account** or on the Favorites page to stop syncing. Favorites left on the phone stay there. To delete your account and its favorites, email us using the contact below.
+Sign out under **Settings > Account** or on the Favorites page to stop syncing. On sign-out, choose whether to keep your account favorites on the phone or return to the phone favorites from before you signed in. To delete your account and its favorites, email us using the contact below.
 
 ## Listening to calls
 

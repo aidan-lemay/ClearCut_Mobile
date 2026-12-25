@@ -1651,6 +1651,7 @@ void main() {
           await tester.tap(find.byKey(Key('resolve-merge')));
           await tester.pumpAndSettle();
           expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(state.localFavorites), [1]);
           expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
           await clearMessages(tester);
 
@@ -1663,8 +1664,8 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(Key('resolve-phone')));
           await tester.pumpAndSettle();
-          expect(favoriteIds(state.favorites), [1, 2]);
-          expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
+          expect(favoriteIds(state.favorites), [1]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1]);
           await clearMessages(tester);
 
           api.accountFavorites['aidan'] = [favoriteOf(3)];
@@ -1727,14 +1728,62 @@ void main() {
 
           await tester.tap(find.byKey(Key('account-sign-out')));
           await tester.pumpAndSettle();
+          expect(find.byKey(Key('signout-keep')), findsOneWidget);
+          await tester.tap(find.byKey(Key('signout-keep')));
+          await tester.pumpAndSettle();
           expect(state.accountSignedIn, isFalse);
           expect(favoriteIds(state.favorites), [2, 3, 4]);
           final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString('favorites'), contains('TG4'));
           expect(prefs.getString('accountToken'), isNull);
           expect(
               api.companionRequests
                   .any((r) => r.url.path == '/api/auth/logout'),
               isTrue);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('signing out can keep the pre-login phone favorites',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(1)];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          final state = stateOf(tester);
+          expect(favoriteIds(state.favorites), [1]);
+
+          state.addFavorite('sys', [talkgroup(2, 'TG2')]);
+          await tester.pumpAndSettle();
+          expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(state.localFavorites), [1]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
+
+          // Cancelling stays signed in with the account favorites active.
+          await tester.tap(find.byKey(Key('account-sign-out')));
+          await tester.pumpAndSettle();
+          expect(find.text('Sign out?'), findsOneWidget);
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(state.accountSignedIn, isTrue);
+          expect(favoriteIds(state.favorites), [1, 2]);
+
+          await tester.tap(find.byKey(Key('account-sign-out')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('signout-revert')));
+          await tester.pumpAndSettle();
+          expect(state.accountSignedIn, isFalse);
+          expect(favoriteIds(state.favorites), [1]);
+          final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString('favorites'), contains('TG1'));
+          expect(prefs.getString('favorites'), isNot(contains('TG2')));
           await clearMessages(tester);
         }, () => api.client);
       });
@@ -1752,7 +1801,7 @@ void main() {
         });
         await http.runWithClient(() async {
           await pumpApp(tester, Scaffold(body: FavoritesPage()));
-          expect(find.text('TG1'), findsOneWidget);
+          expect(find.text('TG2'), findsOneWidget);
           expect(
               find.text(
                   'Favorites on this phone and your account are different.'),
@@ -1764,6 +1813,7 @@ void main() {
 
           final state = stateOf(tester);
           expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(state.localFavorites), [1]);
           expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
           await clearMessages(tester);
         }, () => api.client);

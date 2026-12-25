@@ -233,6 +233,13 @@
     return `${favorite.systemId}:${ids.join(',')}`;
   }
 
+  function sameFavorites(a, b) {
+    return (
+      a.length === b.length &&
+      a.every((favorite, index) => favoriteKey(favorite) === favoriteKey(b[index]))
+    );
+  }
+
   const state = {
     user: null,
     systems: null,
@@ -1421,7 +1428,58 @@
     });
   }
 
+  function askSignOutFavorites() {
+    const count = (n) => `${n} favorite${n === 1 ? '' : 's'}`;
+    const localCount = state.favoritesLocal.length;
+    const accountCount = state.favoritesAccount.length;
+    return new Promise((resolve) => {
+      let answered = false;
+      showModal({
+        title: 'Sign out?',
+        body: `<p>This browser has ${esc(count(localCount))} from before you signed in and @${esc(state.user.username)} has ${esc(count(accountCount))}. Choose which to keep in this browser after signing out.</p>`,
+        onClose: () => {
+          if (!answered) resolve(null);
+        },
+        actions: [
+          {
+            label: 'Cancel',
+            onClick: (close) => {
+              answered = true;
+              close();
+              resolve(null);
+            },
+          },
+          {
+            label: 'Use Browser Favorites',
+            onClick: (close) => {
+              answered = true;
+              close();
+              resolve('local');
+            },
+          },
+          {
+            label: 'Keep Account Favorites',
+            kind: 'primary',
+            onClick: (close) => {
+              answered = true;
+              close();
+              resolve('account');
+            },
+          },
+        ],
+      });
+    });
+  }
+
   async function logout() {
+    if (state.user && !sameFavorites(state.favoritesLocal, state.favoritesAccount)) {
+      const choice = await askSignOutFavorites();
+      if (!choice) return;
+      if (choice === 'account') {
+        state.favoritesLocal = copyFavorites(state.favoritesAccount);
+        storage.set('favorites', state.favoritesLocal);
+      }
+    }
     if (state.user) await disableNotifications().catch(() => {});
     try {
       await api('/api/auth/logout', { method: 'POST' });
@@ -1434,7 +1492,7 @@
     state.notifications = null;
     renderAccountButton();
     render();
-    toast('Signed out. Browser favorites are still here.');
+    toast('Signed out.');
   }
 
   async function maybeCopyLocalFavorites() {
@@ -2940,9 +2998,7 @@
         return;
       }
       if (event.target.closest('[data-logout]')) {
-        if (await confirmDialog('Sign out?', 'Your browser favorites stay where they are.', { confirmLabel: 'Sign out' })) {
-          logout();
-        }
+        await logout();
         return;
       }
       if (event.target.closest('[data-export]')) {

@@ -149,11 +149,36 @@ class AccountConflict {
 class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   static const _accountTokenKey = 'accountToken';
   static const _accountUsernameKey = 'accountUsername';
+  static const _accountFavoritesKey = 'accountFavorites';
 
   dynamic current;
   List<dynamic>? apiData;
   bool systemsFailed = false;
-  var favorites = <Map<String, dynamic>>[];
+
+  /// Favorites stored on the phone (the non-account list).
+  var _favoritesLocal = <Map<String, dynamic>>[];
+
+  /// Favorites in the signed-in account. The active list while signed in.
+  var _favoritesAccount = <Map<String, dynamic>>[];
+
+  /// The active favorites: the account's while signed in, otherwise local.
+  List<Map<String, dynamic>> get favorites =>
+      accountSignedIn ? _favoritesAccount : _favoritesLocal;
+
+  set favorites(List<Map<String, dynamic>> value) {
+    if (accountSignedIn) {
+      _favoritesAccount = value;
+    } else {
+      _favoritesLocal = value;
+    }
+  }
+
+  /// The favorites saved on the phone before signing in.
+  List<Map<String, dynamic>> get localFavorites => _favoritesLocal;
+
+  /// Whether signing out would lose the account favorites if not kept.
+  bool get accountFavoritesDifferFromLocal => !_sameFavorites(
+      _copyFavorites(_favoritesAccount), _copyFavorites(_favoritesLocal));
 
   String? _accountToken;
   String? accountUsername;
@@ -251,6 +276,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     final auth = await AccountClient.signIn(username, password, create: create);
     _accountToken = auth.token;
     accountUsername = auth.user.username;
+    _favoritesAccount = [];
     accountConflict = null;
     accountSyncError = null;
     _notify();
@@ -265,17 +291,27 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     return accountConflict != null;
   }
 
-  Future<void> signOut() async {
+  /// Signs out. [keepAccountFavorites] copies the account's favorites to the
+  /// phone; otherwise the pre-login phone favorites are shown again.
+  Future<void> signOut({required bool keepAccountFavorites}) async {
     final token = _accountToken;
+    if (token != null && keepAccountFavorites) {
+      _favoritesLocal = _copyFavorites(_favoritesAccount);
+    }
     _accountToken = null;
     accountUsername = null;
     accountConflict = null;
     accountSyncError = null;
+    _favoritesAccount = [];
     _notify();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_accountTokenKey);
       await prefs.remove(_accountUsernameKey);
+      await prefs.remove(_accountFavoritesKey);
+      if (keepAccountFavorites) {
+        await prefs.setString('favorites', jsonEncode(_favoritesLocal));
+      }
     } catch (error) {
       print('Error clearing account session: $error');
     }
@@ -298,6 +334,14 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       _accountToken = token;
       accountUsername = prefs.getString(_accountUsernameKey);
+      final cached = prefs.getString(_accountFavoritesKey);
+      if (cached != null) {
+        try {
+          _favoritesAccount = _decodeStoredFavorites(cached);
+        } catch (error) {
+          print('Error loading cached account favorites: $error');
+        }
+      }
       _notify();
       final user = await AccountClient.currentUser(token);
       if (_accountToken != token || _disposed) return;
@@ -305,8 +349,11 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
         // The session expired or was signed out on the web.
         _accountToken = null;
         accountUsername = null;
+        _favoritesAccount = [];
+        accountConflict = null;
         await prefs.remove(_accountTokenKey);
         await prefs.remove(_accountUsernameKey);
+        await prefs.remove(_accountFavoritesKey);
         _notify();
         return;
       }
@@ -350,7 +397,9 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (_accountToken != token || _disposed) return;
-    final local = _copyFavorites(favorites);
+    final local = _copyFavorites(_favoritesLocal);
+    _favoritesAccount = account;
+    await _saveAccountFavorites();
     accountSyncError = null;
     if (_sameFavorites(local, account)) {
       accountConflict = null;
@@ -358,14 +407,14 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (local.isEmpty) {
-      favorites = account;
       accountConflict = null;
-      await saveFavorites();
       _notify();
       return;
     }
     if (account.isEmpty) {
+      _favoritesAccount = local;
       accountConflict = null;
+      await _saveAccountFavorites();
       _notify();
       await _pushAccountFavorites(token, local);
       return;
@@ -379,7 +428,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     final token = _accountToken;
     if (conflict == null || token == null) return;
     final account = _copyFavorites(conflict.accountFavorites);
-    final local = _copyFavorites(favorites);
+    final local = _copyFavorites(_favoritesLocal);
     final List<Map<String, dynamic>> next;
     switch (choice) {
       case AccountFavoritesChoice.useAccount:
@@ -449,7 +498,12 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   /// time so quick changes can't land out of order.
   void _saveFavoritesToAccount() {
     final token = _accountToken;
-    if (token == null || accountConflict != null) return;
+    if (token == null) return;
+    if (accountConflict != null) {
+      // Keep the pending choice's account side current if the user edits it.
+      accountConflict = AccountConflict(_copyFavorites(_favoritesAccount));
+      return;
+    }
     final snapshot = _copyFavorites(favorites);
     _accountSaveChain =
         _accountSaveChain.then((_) => _pushAccountFavorites(token, snapshot));
@@ -673,11 +727,32 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  static List<Map<String, dynamic>> _decodeStoredFavorites(String text) {
+    return [
+      for (final item in jsonDecode(text) as List)
+        Map<String, dynamic>.from(item as Map)
+    ];
+  }
+
+  Future<void> _saveLocalFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('favorites', jsonEncode(_favoritesLocal));
+  }
+
+  Future<void> _saveAccountFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_accountFavoritesKey, jsonEncode(_favoritesAccount));
+  }
+
+  /// Saves the active favorites: the account cache while signed in, otherwise
+  /// the phone's local favorites.
   Future<void> saveFavorites() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final favoritesJson = jsonEncode(favorites);
-      await prefs.setString('favorites', favoritesJson);
+      if (accountSignedIn) {
+        await _saveAccountFavorites();
+      } else {
+        await _saveLocalFavorites();
+      }
     } catch (error) {
       print('Error saving favorites: $error');
     }
@@ -688,17 +763,19 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       final prefs = await SharedPreferences.getInstance();
       final favoritesJson = prefs.getString('favorites');
       if (favoritesJson != null) {
-        final stored =
-            List<Map<String, dynamic>>.from(jsonDecode(favoritesJson));
+        final stored = _decodeStoredFavorites(favoritesJson);
 
         // Earlier versions could save the same favorite more than once.
-        favorites = [];
+        _favoritesLocal = [];
         for (final favorite in stored) {
-          if (!isFavorite(favorite['systemId'], favorite['talkgroups'])) {
-            favorites.add(favorite);
+          if (!_favoritesLocal.any((item) => _isSameFavorite(
+              item, favorite['systemId'], favorite['talkgroups']))) {
+            _favoritesLocal.add(favorite);
           }
         }
-        if (favorites.length != stored.length) await saveFavorites();
+        if (_favoritesLocal.length != stored.length) {
+          await _saveLocalFavorites();
+        }
 
         notifyListeners();
       }

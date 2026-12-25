@@ -102,9 +102,43 @@ class AccountSection extends StatelessWidget {
   static Future<void> _signOut(BuildContext context) async {
     final appState = context.read<MyAppState>();
     final messenger = ScaffoldMessenger.maybeOf(context);
-    await appState.signOut();
-    messenger?.showSnackBar(
-        SnackBar(content: Text('Signed out. Favorites stay on this phone.')));
+    var keepAccountFavorites = false;
+    if (appState.accountFavoritesDifferFromLocal) {
+      final username = appState.accountUsername ?? 'your account';
+      final localCount = appState.localFavorites.length;
+      final accountCount = appState.favorites.length;
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Sign out?'),
+          content: Text(
+            'This phone has ${_count(localCount)} from before you signed in '
+            'and @$username has ${_count(accountCount)}. Choose which to keep '
+            'on this phone after signing out.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text('Cancel'),
+            ),
+            TextButton(
+              key: Key('signout-revert'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text('Use phone favorites'),
+            ),
+            FilledButton(
+              key: Key('signout-keep'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text('Keep account favorites'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null) return;
+      keepAccountFavorites = choice;
+    }
+    await appState.signOut(keepAccountFavorites: keepAccountFavorites);
+    messenger?.showSnackBar(SnackBar(content: Text('Signed out.')));
   }
 }
 
