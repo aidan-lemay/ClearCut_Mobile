@@ -241,7 +241,7 @@ The server generates a VAPID key pair on first start and stores it in `companion
 
 How it works:
 
-1. Sign in and open **Notifications**.
+1. Sign in and open **Settings > Notifications**.
 2. Select **Start on this Device** and allow notifications.
 3. Add alert rules. Rules belong to the account and appear on every device.
 4. Only one device is active at a time. Starting on another device switches delivery to it. Other devices remain listed and can be removed.
@@ -298,12 +298,12 @@ Use these reference sections for capabilities, settings, and limits.
 
 The companion provides these features.
 
-- Browse systems and talkgroups. See when each talkgroup was last heard.
+- Browse systems and talkgroups, each showing its ID and when it was last heard. Talkgroups with no calls are hidden unless you search, and the **Only transcribed** filter is remembered.
 - Listen to live calls, search transcripts, play audio, request transcripts, copy or download audio, and correct transcripts.
-- Save favorites in the browser or in an account. Import and export them between browsers, accounts, and Clearcut Mobile.
+- Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts.
 - Search historical calls by system, talkgroup, time range, and keyword.
 - Set a start page, add hidden systems, and back up settings.
-- Use Web Push notifications with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
+- Use Web Push notifications in **Settings > Notifications** with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
 - Manage system-level manual radio aliases at `/admin`; both web and mobile call cards show them before OTA aliases.
 
 ### Configure
@@ -333,7 +333,7 @@ The companion has these operational limits.
 - Web Push cannot use per-rule custom sounds, Android channels, or Do Not Disturb overrides.
 - There is no self-service password reset. An administrator resets passwords with `node admin.js passwd`.
 - Transcript corrections are queued in the browser when the relay is unreachable, then retried later.
-- Favorites saved while logged out stay in that browser's `localStorage`. Export them or copy them into an account before changing browsers.
+- Favorites saved while logged out stay in that browser's `localStorage`. Signing out asks whether to keep the account favorites in the browser or return to those local favorites. Export them or copy them into an account before changing browsers.
 
 ## Explanation
 

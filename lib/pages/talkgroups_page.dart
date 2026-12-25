@@ -3,6 +3,7 @@ import 'package:clearcut_mobile/pages/favorites_page.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class TalkgroupsPage extends StatefulWidget {
   @override
@@ -10,6 +11,8 @@ class TalkgroupsPage extends StatefulWidget {
 }
 
 class _TalkgroupsPageState extends State<TalkgroupsPage> {
+  static const _onlyTranscribedKey = 'onlyTranscribedTalkgroups';
+
   final _searchController = TextEditingController();
   String searchQuery = '';
   bool filterTranscribed = false;
@@ -29,6 +32,28 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
     super.initState();
     _system = context.read<MyAppState>().current;
     if (_hasSystem) _loadTalkgroups();
+    _loadFilterTranscribed();
+  }
+
+  Future<void> _loadFilterTranscribed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getBool(_onlyTranscribedKey);
+      if (stored == null || !mounted) return;
+      setState(() => filterTranscribed = stored);
+    } catch (error) {
+      print('Error loading only-transcribed filter: $error');
+    }
+  }
+
+  Future<void> _setFilterTranscribed(bool value) async {
+    setState(() => filterTranscribed = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_onlyTranscribedKey, value);
+    } catch (error) {
+      print('Error saving only-transcribed filter: $error');
+    }
   }
 
   @override
@@ -102,17 +127,19 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
   }
 
   Widget _buildTalkgroups(List<dynamic> talkgroups) {
-    final query = searchQuery.toLowerCase();
+    final query = searchQuery.trim().toLowerCase();
     final filteredTalkgroups = talkgroups.where((tg) {
-      final matchesQuery = (tg['name'] ?? '')
-              .toString()
-              .toLowerCase()
-              .contains(query) ||
+      final matchesQuery = query.isEmpty ||
+          (tg['name'] ?? '').toString().toLowerCase().contains(query) ||
           (tg['description'] ?? '').toString().toLowerCase().contains(query) ||
           tg['id'].toString().contains(query);
-      final matchesTranscribed =
-          !filterTranscribed || (tg['transcribe'] == true);
-      return matchesQuery && matchesTranscribed;
+      if (!matchesQuery) return false;
+      if (filterTranscribed && tg['transcribe'] != true) return false;
+      // Talkgroups Clearcut has never heard have no lastSeen. Hide them from
+      // the browse list, but let a search find them by name or ID.
+      final lastSeen = tg['lastSeen'];
+      final hasCalls = lastSeen is num && lastSeen > 0;
+      return query.isNotEmpty || hasCalls;
     }).toList();
 
     // Taken from the full list so a selection stays in place when a search or
@@ -149,11 +176,7 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
                 Expanded(child: Text('Show only transcribed talkgroups')),
                 Switch(
                   value: filterTranscribed,
-                  onChanged: (value) {
-                    setState(() {
-                      filterTranscribed = value;
-                    });
-                  },
+                  onChanged: _setFilterTranscribed,
                 ),
               ],
             ),
@@ -177,7 +200,16 @@ class _TalkgroupsPageState extends State<TalkgroupsPage> {
                   },
                 ),
                 title: Text(talkgroup['name']),
-                subtitle: Text(talkgroup['description'] ?? 'No description'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(talkgroup['description'] ?? 'No description'),
+                    Text(
+                      'ID ${talkgroup['id']}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
                 trailing: talkgroup['transcribe'] == true
                     ? Tooltip(
                         message: 'Transcribed',

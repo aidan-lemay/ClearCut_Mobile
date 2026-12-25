@@ -1,6 +1,6 @@
 # Clearcut Mobile
 
-Clearcut Mobile is an Android and iOS app for listening to radio systems on [Clearcut](https://clearcutradio.app). It provides live calls, transcripts, favorites, and optional push notifications for the calls you care about.
+Clearcut Mobile is an Android and iOS app for listening to radio systems on [Clearcut](https://clearcutradio.app). It provides live calls, transcripts, favorites with optional account sync, and optional push notifications for the calls you care about.
 
 A lightweight browser companion with the same core features, local or account favorites, Web Push notifications, and import/export lives in [companion](companion/README.md). Feature requests and bugs are tracked in [GitHub issues](https://github.com/aidan-lemay/ClearCut_Mobile/issues).
 
@@ -138,7 +138,7 @@ Build the release APK:
 flutter build apk --release
 ```
 
-Manual radio aliases load from the companion site, by default `https://clearcut.k5doc.tech`. If the companion moves, override it at build time with `--dart-define=ALIAS_BASE_URL=https://your-companion.example`.
+Manual radio aliases and account sync use the companion site, by default `https://clearcut.k5doc.tech`. If the companion moves, override it at build time with `--dart-define=ALIAS_BASE_URL=https://your-companion.example`. For accounts only, use `--dart-define=COMPANION_BASE_URL=https://your-companion.example`.
 
 The APK is written to `build/app/outputs/flutter-apk/app-release.apk`. To install it on a connected phone, run:
 
@@ -200,13 +200,13 @@ Updates install over the top and keep your data when they use the same signing k
 Use these controls to find systems, play calls, and manage favorites.
 
 - **Systems** lists the radio systems on Clearcut. Pick one to see its talkgroups.
-- **Talkgroups** can be searched by name, description, or ID. **Show only transcribed talkgroups** hides those without transcripts. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
+- **Talkgroups** shows each talkgroup's ID and hides talkgroups with no calls. Searching by name, description, or ID includes talkgroups with no calls. **Show only transcribed talkgroups** hides those without transcripts and remembers its last setting. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
 - **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Auto-play new calls** plays each call as it arrives. **Search Calls** searches the transcripts and looks back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
 - **Long press a call** for more actions:
   - **Copy Audio Link** copies a link to the call's audio for a message or browser.
   - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.
   - **Correct Transcript** lets you fix a transcript's mistakes or write one for a call without a transcript. Corrections go to Clearcut Mobile's server to make transcripts more accurate. They include a random ID for this app install and your IP address, which stop spam. No account or access key is needed. If you are offline, the app keeps the correction and sends it later.
-- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Drag the handles to reorder them, or delete them with the bin icon.
+- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Drag the handles to reorder them, or delete them with the bin icon. Without an account, favorites stay on the phone.
 - **Settings > Start Page** picks where the app opens. Choose the Systems list, your Favorites, one system's talkgroups, or straight into listening to a favorite or chosen talkgroups. Back from the start page goes to Systems. Opening the app from a notification still goes to that notification's call.
 
 #### Hidden systems
@@ -214,6 +214,16 @@ Use these controls to find systems, play calls, and manage favorites.
 Add a hidden system by its ID when it is not in the public list.
 
 Open **Settings > Hidden Systems** and enter the system's ID. The system then appears on the Systems page with a crossed-out eye and works like any other system. If the app cannot find talkgroups for that ID, it asks before adding it, since that usually means a typo. Rename or remove hidden systems in Settings.
+
+#### Accounts and syncing favorites
+
+Sign in under **Settings > Account** to sync favorites with your Clearcut Web account. Use the same username and password as the web companion, or create an account there. The Favorites page shows your account and sign-out controls only while signed in.
+
+When you sign in or open the app with a saved session, the app compares phone and account favorites. If both are not empty and differ, choose **Use account**, **Use this phone**, or **Merge both**. While signed in, changes and imported favorites sync to the account.
+
+When you sign out and the phone and account favorites differ, choose **Keep account favorites** to copy them to the phone, **Use phone favorites** to return to the phone favorites from before you signed in, or **Cancel** to stay signed in. If they match, sign-out does not ask.
+
+Without an account, favorites stay on the phone only. Export and import work the same way with or without an account.
 
 #### Backups
 
@@ -326,9 +336,10 @@ Use these reference sections for privacy guarantees and project layout.
 
 ### Privacy and security
 
-Clearcut Mobile avoids accounts, analytics, and tracking, and it limits what leaves your phone.
+Clearcut Mobile has no analytics or tracking and limits what leaves your phone. Accounts are optional.
 
-- **No accounts or analytics.** The app talks to Clearcut directly for systems, calls, and audio. It talks to a relay only if you set up notifications or submit a transcript correction.
+- **Optional account, no analytics.** The app talks to Clearcut directly for systems, calls, and audio. It talks to the companion only for the manual alias table or if you sign in to sync favorites. It talks to a relay only if you set up notifications or submit a transcript correction.
+- **Favorites on your account** live on the companion at the address you sign in to. The phone stores the session token. See [PRIVACY.md](PRIVACY.md) for details about accounts.
 - **Transcript corrections** go to `relay.k5doc.tech` with the call they are for, a random install ID the app makes, and your IP address. The relay uses the IP address to limit spam. The install ID is not linked to your notification access key or device ID.
 - **What the relay keeps:** Your phone's push token, your alert rules, whether you are paused, and when you last got a notification. Nothing else about you or your phone. Its operator can see these and which key your phone uses.
 - **What Google sees:** Android notifications travel through Firebase Cloud Messaging, so Google handles their content: the talkgroup name and transcript text.
@@ -343,8 +354,9 @@ Use this table to find the main source files.
 
 | Path | What's there |
 |---|---|
-| `lib/main.dart` | App entry point, shared state, favorites and hidden systems storage, API notes |
-| `lib/pages/` | One file per screen |
+| `lib/main.dart` | App entry point, shared state, favorites, hidden systems and account sync state, API notes |
+| `lib/pages/` | One file per screen, plus shared sections such as the account controls |
+| `lib/services/account.dart` | Companion account sign-in and favorites sync |
 | `lib/services/backup.dart` | Settings and favorites backup file format |
 | `lib/services/notifications.dart` | Alert rules, relay client, and the phone's notification settings |
 | `lib/services/alert_notifications.dart`, `firebase_push.dart`, `apns_push.dart` | Showing pushes as notifications, and receiving them from Firebase on Android or APNs on iOS |

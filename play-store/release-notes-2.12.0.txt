@@ -1,0 +1,6 @@
+<en-US>
+• Sign in to sync favorites with Clearcut Web.
+• Choose to merge, keep account, or keep phone favorites when they differ.
+• Talkgroups now show their IDs, hide ones with no calls, and remember the only-transcribed filter.
+• Settings are reordered; account setup and notifications are easier to find.
+</en-US>

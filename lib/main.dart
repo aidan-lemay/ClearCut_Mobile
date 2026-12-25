@@ -1,5 +1,6 @@
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/account.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/apns_push.dart';
@@ -135,11 +136,57 @@ class MyApp extends StatelessWidget {
   }
 }
 
+/// How to reconcile favorites that differ between this phone and an account.
+enum AccountFavoritesChoice { useAccount, useLocal, merge }
+
+/// Account favorites saved when a sign-in found different favorites on the
+/// phone. Kept until the user chooses which copy to keep.
+class AccountConflict {
+  final List<Map<String, dynamic>> accountFavorites;
+  AccountConflict(this.accountFavorites);
+}
+
 class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
+  static const _accountTokenKey = 'accountToken';
+  static const _accountUsernameKey = 'accountUsername';
+  static const _accountFavoritesKey = 'accountFavorites';
+
   dynamic current;
   List<dynamic>? apiData;
   bool systemsFailed = false;
-  var favorites = <Map<String, dynamic>>[];
+
+  /// Favorites stored on the phone (the non-account list).
+  var _favoritesLocal = <Map<String, dynamic>>[];
+
+  /// Favorites in the signed-in account. The active list while signed in.
+  var _favoritesAccount = <Map<String, dynamic>>[];
+
+  /// The active favorites: the account's while signed in, otherwise local.
+  List<Map<String, dynamic>> get favorites =>
+      accountSignedIn ? _favoritesAccount : _favoritesLocal;
+
+  set favorites(List<Map<String, dynamic>> value) {
+    if (accountSignedIn) {
+      _favoritesAccount = value;
+    } else {
+      _favoritesLocal = value;
+    }
+  }
+
+  /// The favorites saved on the phone before signing in.
+  List<Map<String, dynamic>> get localFavorites => _favoritesLocal;
+
+  /// Whether signing out would lose the account favorites if not kept.
+  bool get accountFavoritesDifferFromLocal => !_sameFavorites(
+      _copyFavorites(_favoritesAccount), _copyFavorites(_favoritesLocal));
+
+  String? _accountToken;
+  String? accountUsername;
+  AccountConflict? accountConflict;
+  String? accountSyncError;
+  late final Future<void> favoritesLoaded;
+  Future<void> _accountSaveChain = Future.value();
+  bool _disposed = false;
 
   /// Systems the user added by ID because the systems list doesn't include
   /// them. Each is `{'id': ..., 'name': ...}`, where the name may be empty.
@@ -161,10 +208,11 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
         ) {
     WidgetsBinding.instance.addObserver(this);
     fetchSystems();
-    loadFavorites();
+    favoritesLoaded = loadFavorites();
     loadHiddenSystems();
     notifications.load();
     _retryCorrections();
+    _restoreAccount();
     AppThemeColor.load().then((loaded) {
       themeColor = loaded;
       notifyListeners();
@@ -209,9 +257,273 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     notifications.dispose();
     super.dispose();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool get accountSignedIn => _accountToken != null;
+
+  /// Signs in or creates the account, then loads its favorites. Returns true
+  /// if the phone and account favorites differ and need a choice.
+  Future<bool> signIn(String username, String password,
+      {bool create = false}) async {
+    final auth = await AccountClient.signIn(username, password, create: create);
+    _accountToken = auth.token;
+    accountUsername = auth.user.username;
+    _favoritesAccount = [];
+    accountConflict = null;
+    accountSyncError = null;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_accountTokenKey, auth.token);
+      await prefs.setString(_accountUsernameKey, auth.user.username);
+    } catch (error) {
+      print('Error saving account session: $error');
+    }
+    await _syncAccount();
+    return accountConflict != null;
+  }
+
+  /// Signs out. [keepAccountFavorites] copies the account's favorites to the
+  /// phone; otherwise the pre-login phone favorites are shown again.
+  Future<void> signOut({required bool keepAccountFavorites}) async {
+    final token = _accountToken;
+    if (token != null && keepAccountFavorites) {
+      _favoritesLocal = _copyFavorites(_favoritesAccount);
+    }
+    _accountToken = null;
+    accountUsername = null;
+    accountConflict = null;
+    accountSyncError = null;
+    _favoritesAccount = [];
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_accountTokenKey);
+      await prefs.remove(_accountUsernameKey);
+      await prefs.remove(_accountFavoritesKey);
+      if (keepAccountFavorites) {
+        await prefs.setString('favorites', jsonEncode(_favoritesLocal));
+      }
+    } catch (error) {
+      print('Error clearing account session: $error');
+    }
+    if (token != null) {
+      try {
+        await AccountClient.signOut(token);
+      } catch (_) {
+        // The phone is signed out either way.
+      }
+    }
+  }
+
+  /// Reads the saved session and checks it with the companion on launch.
+  Future<void> _restoreAccount() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString(_accountTokenKey);
+      if (token == null) return;
+      await favoritesLoaded;
+      if (_disposed) return;
+      _accountToken = token;
+      accountUsername = prefs.getString(_accountUsernameKey);
+      final cached = prefs.getString(_accountFavoritesKey);
+      if (cached != null) {
+        try {
+          _favoritesAccount = _decodeStoredFavorites(cached);
+        } catch (error) {
+          print('Error loading cached account favorites: $error');
+        }
+      }
+      _notify();
+      final user = await AccountClient.currentUser(token);
+      if (_accountToken != token || _disposed) return;
+      if (user == null) {
+        // The session expired or was signed out on the web.
+        _accountToken = null;
+        accountUsername = null;
+        _favoritesAccount = [];
+        accountConflict = null;
+        await prefs.remove(_accountTokenKey);
+        await prefs.remove(_accountUsernameKey);
+        await prefs.remove(_accountFavoritesKey);
+        _notify();
+        return;
+      }
+      accountUsername = user.username;
+      await prefs.setString(_accountUsernameKey, user.username);
+      _notify();
+      await _syncAccount();
+    } on AccountException catch (error) {
+      // Offline: keep the cached sign-in and local favorites.
+      if (!_disposed && _accountToken != null) {
+        accountSyncError = error.message;
+        _notify();
+      }
+    } catch (error) {
+      print('Error restoring account: $error');
+    }
+  }
+
+  /// Retrying after a network error fetches the account again and compares.
+  Future<void> retryAccountSync() async {
+    if (!accountSignedIn) return;
+    accountSyncError = null;
+    _notify();
+    await _syncAccount();
+  }
+
+  /// Compares local favorites with the account's and syncs when one side is
+  /// empty, or waits for [resolveAccountConflict] when both differ.
+  Future<void> _syncAccount() async {
+    final token = _accountToken;
+    if (token == null) return;
+    await favoritesLoaded;
+    if (_accountToken != token || _disposed) return;
+    final List<Map<String, dynamic>> account;
+    try {
+      account = await AccountClient.getFavorites(token);
+    } on AccountException catch (error) {
+      if (_accountToken != token || _disposed) return;
+      accountSyncError = error.message;
+      _notify();
+      return;
+    }
+    if (_accountToken != token || _disposed) return;
+    final local = _copyFavorites(_favoritesLocal);
+    _favoritesAccount = account;
+    await _saveAccountFavorites();
+    accountSyncError = null;
+    if (_sameFavorites(local, account)) {
+      accountConflict = null;
+      _notify();
+      return;
+    }
+    if (local.isEmpty) {
+      accountConflict = null;
+      _notify();
+      return;
+    }
+    if (account.isEmpty) {
+      _favoritesAccount = local;
+      accountConflict = null;
+      await _saveAccountFavorites();
+      _notify();
+      await _pushAccountFavorites(token, local);
+      return;
+    }
+    accountConflict = AccountConflict(account);
+    _notify();
+  }
+
+  Future<void> resolveAccountConflict(AccountFavoritesChoice choice) async {
+    final conflict = accountConflict;
+    final token = _accountToken;
+    if (conflict == null || token == null) return;
+    final account = _copyFavorites(conflict.accountFavorites);
+    final local = _copyFavorites(_favoritesLocal);
+    final List<Map<String, dynamic>> next;
+    switch (choice) {
+      case AccountFavoritesChoice.useAccount:
+        next = account;
+      case AccountFavoritesChoice.useLocal:
+        next = local;
+      case AccountFavoritesChoice.merge:
+        next = _mergeFavorites(local, account);
+    }
+    favorites = next;
+    accountConflict = null;
+    accountSyncError = null;
+    await saveFavorites();
+    _notify();
+    if (choice != AccountFavoritesChoice.useAccount) {
+      await _pushAccountFavorites(token, _copyFavorites(next));
+    }
+  }
+
+  static List<Map<String, dynamic>> _copyFavorites(
+      List<Map<String, dynamic>> source) {
+    return [
+      for (final favorite in source)
+        {
+          'systemId': favorite['systemId'],
+          'talkgroups': [
+            for (final tg in favorite['talkgroups'] as List)
+              {
+                'id': tg['id'],
+                'name': tg['name'] is String &&
+                        (tg['name'] as String).trim().isNotEmpty
+                    ? (tg['name'] as String).trim()
+                    : 'Talkgroup ${tg['id']}',
+              }
+          ],
+        }
+    ];
+  }
+
+  static bool _sameFavorites(List<Map<String, dynamic>> a,
+      List<Map<String, dynamic>> b) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      final left = favoriteKey(
+          a[index]['systemId'] as String, a[index]['talkgroups'] as List);
+      final right = favoriteKey(
+          b[index]['systemId'] as String, b[index]['talkgroups'] as List);
+      if (left != right) return false;
+    }
+    return true;
+  }
+
+  static List<Map<String, dynamic>> _mergeFavorites(
+      List<Map<String, dynamic>> local,
+      List<Map<String, dynamic>> account) {
+    final merged = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final favorite in [...local, ...account]) {
+      final key = favoriteKey(
+          favorite['systemId'] as String, favorite['talkgroups'] as List);
+      if (seen.add(key)) merged.add(favorite);
+    }
+    return merged;
+  }
+
+  /// Saves a copy of the current favorites to the account, one request at a
+  /// time so quick changes can't land out of order.
+  void _saveFavoritesToAccount() {
+    final token = _accountToken;
+    if (token == null) return;
+    if (accountConflict != null) {
+      // Keep the pending choice's account side current if the user edits it.
+      accountConflict = AccountConflict(_copyFavorites(_favoritesAccount));
+      return;
+    }
+    final snapshot = _copyFavorites(favorites);
+    _accountSaveChain =
+        _accountSaveChain.then((_) => _pushAccountFavorites(token, snapshot));
+  }
+
+  Future<void> _pushAccountFavorites(
+      String token, List<Map<String, dynamic>> snapshot) async {
+    if (_accountToken != token) return;
+    try {
+      await AccountClient.putFavorites(token, snapshot);
+      if (_accountToken != token || _disposed) return;
+      accountSyncError = null;
+    } on AccountException catch (error) {
+      if (_accountToken != token || _disposed) return;
+      accountSyncError = error.message;
+    } catch (error) {
+      if (_accountToken != token || _disposed) return;
+      accountSyncError = "Couldn't save favorites to your account.";
+    }
+    _notify();
   }
 
   /// The fetched systems followed by the hidden ones. A hidden system that
@@ -295,6 +607,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     saveFavorites();
+    _saveFavoritesToAccount();
     notifyListeners();
     return added;
   }
@@ -389,6 +702,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!isFavorite(systemId, talkgroups)) {
       favorites.add({'systemId': systemId, 'talkgroups': talkgroups});
       saveFavorites();
+      _saveFavoritesToAccount();
       notifyListeners();
     } else {
       print('This favorite already exists.');
@@ -399,6 +713,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     favorites.removeWhere(
         (favorite) => _isSameFavorite(favorite, systemId, talkgroups));
     saveFavorites();
+    _saveFavoritesToAccount();
     notifyListeners();
   }
 
@@ -408,14 +723,36 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     final target = newIndex > oldIndex ? newIndex - 1 : newIndex;
     favorites.insert(target, favorites.removeAt(oldIndex));
     saveFavorites();
+    _saveFavoritesToAccount();
     notifyListeners();
   }
 
+  static List<Map<String, dynamic>> _decodeStoredFavorites(String text) {
+    return [
+      for (final item in jsonDecode(text) as List)
+        Map<String, dynamic>.from(item as Map)
+    ];
+  }
+
+  Future<void> _saveLocalFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('favorites', jsonEncode(_favoritesLocal));
+  }
+
+  Future<void> _saveAccountFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_accountFavoritesKey, jsonEncode(_favoritesAccount));
+  }
+
+  /// Saves the active favorites: the account cache while signed in, otherwise
+  /// the phone's local favorites.
   Future<void> saveFavorites() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final favoritesJson = jsonEncode(favorites);
-      await prefs.setString('favorites', favoritesJson);
+      if (accountSignedIn) {
+        await _saveAccountFavorites();
+      } else {
+        await _saveLocalFavorites();
+      }
     } catch (error) {
       print('Error saving favorites: $error');
     }
@@ -426,17 +763,19 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       final prefs = await SharedPreferences.getInstance();
       final favoritesJson = prefs.getString('favorites');
       if (favoritesJson != null) {
-        final stored =
-            List<Map<String, dynamic>>.from(jsonDecode(favoritesJson));
+        final stored = _decodeStoredFavorites(favoritesJson);
 
         // Earlier versions could save the same favorite more than once.
-        favorites = [];
+        _favoritesLocal = [];
         for (final favorite in stored) {
-          if (!isFavorite(favorite['systemId'], favorite['talkgroups'])) {
-            favorites.add(favorite);
+          if (!_favoritesLocal.any((item) => _isSameFavorite(
+              item, favorite['systemId'], favorite['talkgroups']))) {
+            _favoritesLocal.add(favorite);
           }
         }
-        if (favorites.length != stored.length) await saveFavorites();
+        if (_favoritesLocal.length != stored.length) {
+          await _saveLocalFavorites();
+        }
 
         notifyListeners();
       }
