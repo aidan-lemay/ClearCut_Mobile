@@ -56,7 +56,7 @@ class FavoritesPage extends StatelessWidget {
 
     return Column(
       children: [
-        AccountSection(card: true),
+        if (appState.accountSignedIn) AccountSection(card: true),
         Expanded(
           child: appState.favorites.isEmpty
               ? Center(

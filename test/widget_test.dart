@@ -1558,7 +1558,7 @@ void main() {
 
     group('account', () {
       MyAppState stateOf(WidgetTester tester) =>
-          tester.element(find.byType(FavoritesPage)).read<MyAppState>();
+          tester.element(find.byType(Scaffold).first).read<MyAppState>();
 
       Future<void> submitAccount(WidgetTester tester, String username,
           {String password = 'password123'}) async {
@@ -1570,8 +1570,7 @@ void main() {
       }
 
       Future<void> clearMessages(WidgetTester tester) async {
-        ScaffoldMessenger.maybeOf(
-                tester.element(find.byType(FavoritesPage)))
+        ScaffoldMessenger.maybeOf(tester.element(find.byType(Scaffold).first))
             ?.clearSnackBars();
         await tester.pumpAndSettle();
       }
@@ -1586,6 +1585,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Dispatch'), findsOneWidget);
+          expect(find.byKey(Key('account-sign-in')), findsNothing);
           expect(state.accountSignedIn, isFalse);
           expect(api.companionRequests, isEmpty);
           final prefs = await SharedPreferences.getInstance();
@@ -1595,6 +1595,7 @@ void main() {
 
       testWidgets('signing in with an empty account uploads phone favorites',
           (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         api.accounts['aidan'] = 'password123';
         api.accountFavorites['aidan'] = [];
@@ -1602,7 +1603,7 @@ void main() {
           'favorites': jsonEncode([favoriteOf(1)]),
         });
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           await tester.tap(find.byKey(Key('account-sign-in')));
           await tester.pumpAndSettle();
           await submitAccount(tester, 'aidan');
@@ -1617,10 +1618,11 @@ void main() {
       });
 
       testWidgets('a wrong password keeps you signed out', (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         api.accounts['aidan'] = 'password123';
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           await tester.tap(find.byKey(Key('account-sign-in')));
           await tester.pumpAndSettle();
           await submitAccount(tester, 'aidan', password: 'wrongpass');
@@ -1634,6 +1636,7 @@ void main() {
 
       testWidgets('signing in with different favorites offers choices',
           (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         api.accounts['aidan'] = 'password123';
         api.accountFavorites['aidan'] = [favoriteOf(2)];
@@ -1641,7 +1644,7 @@ void main() {
           'favorites': jsonEncode([favoriteOf(1)]),
         });
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           final state = stateOf(tester);
           await tester.tap(find.byKey(Key('account-sign-in')));
           await tester.pumpAndSettle();
@@ -1684,12 +1687,13 @@ void main() {
 
       testWidgets('creating an account saves phone favorites to it',
           (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         SharedPreferences.setMockInitialValues({
           'favorites': jsonEncode([favoriteOf(1)]),
         });
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           await tester.tap(find.byKey(Key('account-create')));
           await tester.pumpAndSettle();
           await submitAccount(tester, 'newuser');

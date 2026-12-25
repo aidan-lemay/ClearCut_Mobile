@@ -217,7 +217,7 @@ Open **Settings > Hidden Systems** and enter the system's ID. The system then ap
 
 #### Accounts and syncing favorites
 
-Sign in under **Settings > Account** or on the Favorites page to sync favorites with your Clearcut Web account. Use the same username and password as the web companion, or create an account there.
+Sign in under **Settings > Account** to sync favorites with your Clearcut Web account. Use the same username and password as the web companion, or create an account there. The Favorites page shows your account and sign-out controls only while signed in.
 
 When you sign in or open the app with a saved session, the app compares phone and account favorites. If both are not empty and differ, choose **Use account**, **Use this phone**, or **Merge both**. While signed in, changes and imported favorites sync to the account.
 

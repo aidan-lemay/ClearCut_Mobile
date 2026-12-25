@@ -2933,15 +2933,7 @@
           </div>
         </div>`;
       } else {
-        account.innerHTML = `<div class="account-card">
-          <div class="account-main">
-            <h2>Saved in this browser</h2>
-          </div>
-          <div class="account-actions">
-            <button type="button" class="primary" data-auth="login">Sign in</button>
-            <button type="button" data-auth="register">Create account</button>
-          </div>
-        </div>`;
+        account.innerHTML = '';
       }
     }
 
