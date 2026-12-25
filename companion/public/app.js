@@ -2283,7 +2283,7 @@
           <div class="search-field">
             <input type="search" id="tg-search" placeholder="Search talkgroups" aria-label="Search talkgroups by name, description, or ID">
           </div>
-          <label class="toggle"><input type="checkbox" id="only-transcribed"> Only transcribed</label>
+          <label class="toggle"><input type="checkbox" id="only-transcribed"${storage.get('onlyTranscribed', false) === true ? ' checked' : ''}> Only transcribed</label>
           <button type="button" class="primary" id="listen-selected-top" disabled>
             Listen to Selected
           </button>
@@ -2307,8 +2307,21 @@
           String(tg.name || '').toLowerCase().includes(query) ||
           String(tg.description || '').toLowerCase().includes(query) ||
           String(tg.id).includes(query);
-        return matches && (!only.checked || tg.transcribe === true);
+        if (!matches) return false;
+        if (only.checked && tg.transcribe !== true) return false;
+        // Talkgroups Clearcut has never heard have no lastSeen. Hide them from
+        // the browse list, but let a search find them by name or ID.
+        const hasCalls =
+          typeof tg.lastSeen === 'number' &&
+          Number.isFinite(tg.lastSeen) &&
+          tg.lastSeen > 0;
+        return Boolean(query) || hasCalls;
       });
+      const emptyMessage = query
+        ? 'No talkgroups match that search.'
+        : only.checked
+          ? 'No transcribed talkgroups with calls found for this system.'
+          : 'No talkgroups with calls found for this system.';
       list.innerHTML = filtered.length
         ? filtered
             .map((tg) => {
@@ -2321,6 +2334,7 @@
                   aria-label="Select ${esc(tg.name)}">
                 <div class="tg-info">
                   <a class="tg-name" href="${esc(listenHash(systemId, [id]))}">${esc(tg.name)}</a>
+                  <label class="tg-id" for="${checkboxId}">ID ${esc(String(id))}</label>
                   <label class="tg-desc" for="${checkboxId}">${esc(
                     (tg.description || '').trim() ||
                       (tg.transcribe === true ? 'Transcribed' : 'No description'),
@@ -2333,7 +2347,7 @@
               </div>`;
             })
             .join('')
-        : '<div class="empty"><p>No talkgroups match that search.</p></div>';
+        : `<div class="empty"><p>${emptyMessage}</p></div>`;
       const label = selected.size
         ? `Listen to Selected (${selected.size})`
         : 'Listen to Selected';
@@ -2345,7 +2359,10 @@
     }
 
     search.addEventListener('input', draw);
-    only.addEventListener('change', draw);
+    only.addEventListener('change', () => {
+      storage.set('onlyTranscribed', only.checked);
+      draw();
+    });
     list.addEventListener('change', (event) => {
       const checkbox = event.target.closest('[data-tg-check]');
       if (!checkbox) return;

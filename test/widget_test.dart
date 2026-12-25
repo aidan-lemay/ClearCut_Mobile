@@ -43,6 +43,7 @@ Map<String, dynamic> talkgroup(int id, String name) => {
       'name': name,
       'description': '$name description',
       'transcribe': true,
+      'lastSeen': 1760000000,
     };
 
 /// A fake API. Counts requests per path, and leaves the stream open until the
@@ -1289,6 +1290,64 @@ void main() {
 
         await tester.pumpAndSettle();
         expect(api.requests['/api/v1/talkgroups'], 1);
+      }, () => api.client);
+    });
+
+    testWidgets('talkgroups with no calls appear only while searching',
+        (tester) async {
+      final api = FakeApi();
+      api.talkgroups = [
+        talkgroup(1, 'Dispatch'),
+        talkgroup(2, 'Fire'),
+        talkgroup(3, 'Dormant')..['lastSeen'] = null,
+      ];
+      await http.runWithClient(() async {
+        await pumpApp(tester, MySystemsPage());
+        await tester.tap(find.text('Test System'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Dispatch'), findsOneWidget);
+        expect(find.text('ID 1'), findsOneWidget);
+        expect(find.text('Dormant'), findsNothing);
+
+        // Searching by ID finds a talkgroup Clearcut has never heard.
+        await tester.enterText(find.byType(TextField), '3');
+        await tester.pump();
+        expect(find.text('Dormant'), findsOneWidget);
+        expect(find.text('ID 3'), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField), '');
+        await tester.pump();
+        expect(find.text('Dormant'), findsNothing);
+        await leave(tester);
+      }, () => api.client);
+    });
+
+    testWidgets('the only transcribed filter is remembered between visits',
+        (tester) async {
+      final api = FakeApi();
+      api.talkgroups = [
+        talkgroup(1, 'Dispatch'),
+        talkgroup(2, 'Fire')..['transcribe'] = false,
+      ];
+      await http.runWithClient(() async {
+        await pumpApp(tester, MySystemsPage());
+        await tester.tap(find.text('Test System'));
+        await tester.pumpAndSettle();
+        expect(find.text('Fire'), findsOneWidget);
+
+        await tester.tap(find.byType(Switch));
+        await tester.pumpAndSettle();
+        expect(find.text('Fire'), findsNothing);
+        expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+        await leave(tester);
+
+        await pumpApp(tester, MySystemsPage());
+        await tester.tap(find.text('Test System'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+        expect(find.text('Fire'), findsNothing);
+        await leave(tester);
       }, () => api.client);
     });
 

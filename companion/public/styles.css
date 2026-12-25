@@ -256,6 +256,7 @@ input:disabled { background: var(--page); color: var(--dim); }
 .tg-selected { background: var(--accent-soft); }
 .tg-info { flex: 1; min-width: 0; display: block; }
 .tg-name { display: block; color: var(--accent); text-decoration: underline; overflow-wrap: anywhere; }
+.tg-id { display: block; color: var(--dim); font-size: .8125rem; cursor: pointer; }
 .tg-desc { display: block; color: var(--dim); font-size: .875rem; overflow-wrap: anywhere; cursor: pointer; }
 .tg-last-heard { display: block; color: var(--dim); font-size: .8125rem; margin-top: .1rem; cursor: pointer; }
 .tg-open { min-height: 2rem; padding: 0 .55rem; }
