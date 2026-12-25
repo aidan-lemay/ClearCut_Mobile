@@ -3278,6 +3278,11 @@
       </div>
 
       <div class="section">
+        <h2>Account</h2>
+        <div class="row mt-12" id="settings-account"></div>
+      </div>
+
+      <div class="section">
         <h2>Hidden Systems</h2>
         <div class="inline-form mt-12">
           <label class="field">System ID
@@ -3311,11 +3316,6 @@
             <div class="settings-actions"><button type="button" id="settings-import">Import</button></div>
           </div>
         </div>
-      </div>
-
-      <div class="section">
-        <h2>Account</h2>
-        <div class="row mt-12" id="settings-account"></div>
       </div>
     </section>`;
 
