@@ -1,4 +1,5 @@
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/account_section.dart';
 import 'package:clearcut_mobile/pages/notification_settings.dart';
 import 'package:clearcut_mobile/pages/start_page_settings.dart';
 import 'package:clearcut_mobile/services/backup.dart';
@@ -485,6 +486,9 @@ class _SettingsPageState extends State<SettingsPage> {
         Divider(height: 32),
         heading('Notifications'),
         NotificationSettingsSection(),
+        Divider(height: 32),
+        heading('Account'),
+        AccountSection(),
         Divider(height: 32),
         heading('Backup'),
         ListTile(

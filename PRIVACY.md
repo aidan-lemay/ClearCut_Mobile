@@ -1,18 +1,28 @@
 # Clearcut Mobile Privacy Policy
 
-**Effective:** December 14, 2026
+**Effective:** December 25, 2026
 
 Clearcut Mobile is an Android app for listening to radio systems on [Clearcut](https://clearcutradio.app). It's made by Aidan LeMay ("we"). This policy explains what the app collects, why, and who it's shared with. You can also find it in the app, under **Info > Privacy Policy**.
 
-The short version: there are no accounts, ads, analytics or tracking. Most of what you set up stays on your phone. Information leaves your phone only to load calls from Clearcut, fetch manual radio alias tables, and if you choose to submit a transcript correction or turn on notifications.
+The short version: the app has no ads, analytics or tracking. Most of what you set up stays on your phone. Information leaves your phone only to load calls from Clearcut, fetch manual radio alias tables, and if you choose to create an account, submit a transcript correction or turn on notifications.
 
 ## What stays on your phone
 
-Your favorites, hidden systems, settings, alert rules and start page are stored only on your phone. If you turn on notifications, so are the relay address and access key you enter. Android's automatic backup is turned off for this app, so none of this is copied to Google's backup service.
+Your favorites, hidden systems, settings, alert rules and start page are stored on your phone. If you sign in to an account, your favorites also sync to our companion site. If you turn on notifications, so are the relay address and access key you enter. Android's automatic backup is turned off for this app, so none of this is copied to Google's backup service.
 
 Audio you download is saved where you choose. Links you copy go to your phone's clipboard. Neither is sent to us.
 
 If you export a backup, the file goes wherever you save it. A settings backup includes your access key, so keep it somewhere private; favorites and alert rule backups don't include it.
+
+## Accounts (optional)
+
+Accounts sync favorites between Clearcut Mobile and Clearcut Web at `clearcut.k5doc.tech`. Signing in is optional; without an account, favorites stay only on your phone.
+
+When you create an account or sign in, the app sends your username, password and IP address to our companion site. The companion stores your username, a hash of your password, your favorites and a session token. The phone stores that session token so you stay signed in.
+
+The app syncs favorites with your account when you sign in, when you change favorites, and when you open the app. If the phone and account copies differ, the app asks whether to keep your account favorites, keep your phone favorites, or merge them.
+
+Sign out under **Settings > Account** or on the Favorites page to stop syncing. Favorites left on the phone stay there. To delete your account and its favorites, email us using the contact below.
 
 ## Listening to calls
 
@@ -59,7 +69,7 @@ The app asks for permission to show notifications only when you turn notificatio
 
 ## Security
 
-All information sent to our server travels over HTTPS. Our relay stores only hashes of access keys, not the keys themselves.
+All information sent to our server travels over HTTPS. Our companion stores password hashes, not passwords. Our relay stores only hashes of access keys, not the keys themselves.
 
 ## Children
 
@@ -67,10 +77,11 @@ Clearcut Mobile isn't directed at children under 13, and we don't knowingly coll
 
 ## Your choices
 
-- **Don't submit corrections** and don't use our relay for notifications; the only request to our server is the manual alias table lookup.
+- **Don't create an account, submit corrections or use our relay** for notifications; the only request to our server is the manual alias table lookup.
+- **Sign out** in **Settings > Account** to stop syncing favorites with your account.
 - **Unsubscribe** in **Settings > Notifications** to remove your phone's registration from the relay.
 - **Uninstall the app** to delete everything it stores on your phone.
-- **Ask us to delete corrections** you've sent: email us with roughly when you sent them and which calls they were for.
+- **Ask us to delete your account or corrections** you've sent: email us with your username or roughly when you sent the corrections and which calls they were for.
 
 ## Changes
 

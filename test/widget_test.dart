@@ -10,6 +10,7 @@ import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/notification_settings.dart';
 import 'package:clearcut_mobile/pages/settings_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
+import 'package:clearcut_mobile/services/account.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
 import 'package:clearcut_mobile/services/backup.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
@@ -78,6 +79,97 @@ class FakeApi {
   bool relayDown = false;
   final relayRequests = <http.Request>[];
 
+  // Companion accounts at the configured companion host.
+  final companionRequests = <http.Request>[];
+  final accounts = <String, String>{};
+  final accountFavorites = <String, List<Map<String, dynamic>>>{};
+  final _sessions = <String, String>{};
+  int _nextSession = 0;
+  bool accountRegistration = true;
+
+  String createSession(String username) {
+    final token = 'session-${++_nextSession}';
+    _sessions[token] = username;
+    return token;
+  }
+
+  static http.StreamedResponse _json(Object? body,
+      {int status = 200, Map<String, String>? headers}) {
+    return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(body))), status,
+        headers: headers ?? const {});
+  }
+
+  http.StreamedResponse _companion(http.Request request) {
+    final path = request.url.path;
+    final body = request.body.isEmpty ? null : jsonDecode(request.body);
+    final cookieHeader =
+        request.headers['Cookie'] ?? request.headers['cookie'];
+    final match = cookieHeader == null
+        ? null
+        : RegExp(r'clearcut_session=([^;]+)').firstMatch(cookieHeader);
+    final token = match?.group(1);
+    final username = token == null ? null : _sessions[token];
+
+    if (request.method == 'GET' && path == '/api/auth/me') {
+      return _json({
+        'user': username == null
+            ? null
+            : {'id': 'user-$username', 'username': username}
+      });
+    }
+    if (request.method == 'POST' &&
+        (path == '/api/auth/login' || path == '/api/auth/register')) {
+      final name = body is Map ? body['username'] : null;
+      final password = body is Map ? body['password'] : null;
+      if (name is! String || password is! String) {
+        return _json({'error': 'Enter a username.'}, status: 400);
+      }
+      if (path.endsWith('/register')) {
+        if (!accountRegistration) {
+          return _json({'error': 'Creating accounts is turned off.'},
+              status: 403);
+        }
+        if (accounts.containsKey(name)) {
+          return _json({'error': 'That username is taken.'}, status: 409);
+        }
+        accounts[name] = password;
+        accountFavorites[name] = [];
+      } else if (accounts[name] != password) {
+        return _json({'error': 'Wrong username or password.'}, status: 401);
+      }
+      final newToken = createSession(name);
+      return _json({
+        'user': {'id': 'user-$name', 'username': name}
+      }, headers: {
+        'set-cookie': 'clearcut_session=$newToken; Path=/; HttpOnly; '
+            'SameSite=Lax; Max-Age=2592000'
+      });
+    }
+    if (request.method == 'POST' && path == '/api/auth/logout') {
+      if (token != null) _sessions.remove(token);
+      return _json({'ok': true});
+    }
+    if (path == '/api/favorites') {
+      if (username == null) {
+        return _json({'error': 'Sign in to use account favorites.'},
+            status: 401);
+      }
+      if (request.method == 'GET') {
+        return _json({'favorites': accountFavorites[username] ?? []});
+      }
+      if (request.method == 'PUT') {
+        final raw = body is Map ? body['favorites'] : null;
+        final list = raw is List
+            ? [for (final f in raw) Map<String, dynamic>.from(f as Map)]
+            : <Map<String, dynamic>>[];
+        accountFavorites[username] = list;
+        return _json({'ok': true, 'favorites': list});
+      }
+    }
+    return _json({'error': 'Not found.'}, status: 404);
+  }
+
   List<Map<String, dynamic>> get relayPuts => [
         for (final request in relayRequests)
           if (request.method == 'PUT') jsonDecode(request.body)
@@ -89,6 +181,11 @@ class FakeApi {
 
   late final client = MockClient.streaming((request, _) async {
     final path = request.url.path;
+    if (request.url.host == Uri.parse(companionBaseUrl).host &&
+        (path.startsWith('/api/auth/') || path == '/api/favorites')) {
+      companionRequests.add(request as http.Request);
+      return _companion(request);
+    }
     if (request.url.host == 'audio.clearcutradio.app') {
       return http.StreamedResponse(
           Stream.value(audioMissing ? <int>[] : [1, 2, 3]),
@@ -1457,6 +1554,220 @@ void main() {
         expect(state.favorites.first['talkgroups'][0]['id'], isNot(1));
         expect(state.favorites, hasLength(3));
       }, () => api.client);
+    });
+
+    group('account', () {
+      MyAppState stateOf(WidgetTester tester) =>
+          tester.element(find.byType(FavoritesPage)).read<MyAppState>();
+
+      Future<void> submitAccount(WidgetTester tester, String username,
+          {String password = 'password123'}) async {
+        await tester.enterText(find.byKey(Key('account-username')), username);
+        await tester.enterText(
+            find.byKey(Key('account-password')), password);
+        await tester.tap(find.byKey(Key('account-submit')));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> clearMessages(WidgetTester tester) async {
+        ScaffoldMessenger.maybeOf(
+                tester.element(find.byType(FavoritesPage)))
+            ?.clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('without an account, favorites stay on the phone only',
+          (tester) async {
+        final api = FakeApi();
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          final state = stateOf(tester);
+          state.addFavorite('sys', [talkgroup(1, 'Dispatch')]);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Dispatch'), findsOneWidget);
+          expect(state.accountSignedIn, isFalse);
+          expect(api.companionRequests, isEmpty);
+          final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString('favorites'), contains('Dispatch'));
+        }, () => api.client);
+      });
+
+      testWidgets('signing in with an empty account uploads phone favorites',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [];
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await tester.tap(find.byKey(Key('account-sign-in')));
+          await tester.pumpAndSettle();
+          await submitAccount(tester, 'aidan');
+
+          expect(find.text('Favorites are different'), findsNothing);
+          expect(find.text('@aidan'), findsOneWidget);
+          expect(stateOf(tester).accountSignedIn, isTrue);
+          expect(favoriteIds(stateOf(tester).favorites), [1]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1]);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a wrong password keeps you signed out', (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await tester.tap(find.byKey(Key('account-sign-in')));
+          await tester.pumpAndSettle();
+          await submitAccount(tester, 'aidan', password: 'wrongpass');
+
+          expect(find.text('Wrong username or password.'), findsOneWidget);
+          expect(stateOf(tester).accountSignedIn, isFalse);
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+        }, () => api.client);
+      });
+
+      testWidgets('signing in with different favorites offers choices',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(2)];
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          final state = stateOf(tester);
+          await tester.tap(find.byKey(Key('account-sign-in')));
+          await tester.pumpAndSettle();
+          await submitAccount(tester, 'aidan');
+
+          expect(find.text('Favorites are different'), findsOneWidget);
+          await tester.tap(find.byKey(Key('resolve-merge')));
+          await tester.pumpAndSettle();
+          expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
+          await clearMessages(tester);
+
+          // A change made on the web is fetched on sync and asks again.
+          api.accountFavorites['aidan'] = [favoriteOf(3)];
+          await state.retryAccountSync();
+          await tester.pumpAndSettle();
+          expect(find.text('Resolve favorites'), findsOneWidget);
+          await tester.tap(find.byKey(Key('account-resolve')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('resolve-phone')));
+          await tester.pumpAndSettle();
+          expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
+          await clearMessages(tester);
+
+          api.accountFavorites['aidan'] = [favoriteOf(3)];
+          await state.retryAccountSync();
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('account-resolve')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('resolve-account')));
+          await tester.pumpAndSettle();
+          expect(favoriteIds(state.favorites), [3]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [3]);
+          await clearMessages(tester);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('creating an account saves phone favorites to it',
+          (tester) async {
+        final api = FakeApi();
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await tester.tap(find.byKey(Key('account-create')));
+          await tester.pumpAndSettle();
+          await submitAccount(tester, 'newuser');
+
+          expect(find.text('@newuser'), findsOneWidget);
+          expect(favoriteIds(api.accountFavorites['newuser']!), [1]);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a saved session loads and syncs account favorites',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(2)];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          final state = stateOf(tester);
+          expect(state.accountSignedIn, isTrue);
+          expect(find.text('@aidan'), findsOneWidget);
+          expect(find.text('TG2'), findsOneWidget);
+          expect(favoriteIds(state.favorites), [2]);
+
+          state.addFavorite('sys', [talkgroup(3, 'TG3')]);
+          await tester.pumpAndSettle();
+          expect(favoriteIds(api.accountFavorites['aidan']!), [2, 3]);
+
+          state.importFavorites([favoriteOf(4)], replace: false);
+          await tester.pumpAndSettle();
+          expect(favoriteIds(api.accountFavorites['aidan']!), [2, 3, 4]);
+
+          await tester.tap(find.byKey(Key('account-sign-out')));
+          await tester.pumpAndSettle();
+          expect(state.accountSignedIn, isFalse);
+          expect(favoriteIds(state.favorites), [2, 3, 4]);
+          final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString('accountToken'), isNull);
+          expect(
+              api.companionRequests
+                  .any((r) => r.url.path == '/api/auth/logout'),
+              isTrue);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('a saved session asks to resolve different favorites',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(2)];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          expect(find.text('TG1'), findsOneWidget);
+          expect(
+              find.text(
+                  'Favorites on this phone and your account are different.'),
+              findsOneWidget);
+          await tester.tap(find.byKey(Key('account-resolve')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('resolve-merge')));
+          await tester.pumpAndSettle();
+
+          final state = stateOf(tester);
+          expect(favoriteIds(state.favorites), [1, 2]);
+          expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
     });
 
     group('settings', () {

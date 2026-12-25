@@ -1,4 +1,5 @@
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/pages/account_section.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -48,74 +49,86 @@ class FavoritesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     var appState = context.watch<MyAppState>();
 
-    if (appState.favorites.isEmpty) {
-      return Center(
-        child: Text('No favorites yet.'),
-      );
-    }
-
     // Favorites from different systems can share talkgroup names.
     final systemNames = {
       for (final system in appState.allSystems) system['id']: system['name']
     };
 
-    return ReorderableListView.builder(
-      buildDefaultDragHandles: false,
-      itemCount: appState.favorites.length,
-      // ignore: deprecated_member_use
-      onReorder: appState.moveFavorite, // Works on older Flutter versions too
-      itemBuilder: (context, index) {
-        final favorite = appState.favorites[index];
-        final talkgroupNames =
-            favorite['talkgroups'].map((tg) => tg['name']).join(', ');
-        final talkgroupIds = favorite['talkgroups'].map((tg) => tg['id']);
+    return Column(
+      children: [
+        AccountSection(card: true),
+        Expanded(
+          child: appState.favorites.isEmpty
+              ? Center(
+                  child: Text('No favorites yet.'),
+                )
+              : ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  itemCount: appState.favorites.length,
+                  // ignore: deprecated_member_use
+                  onReorder:
+                      appState.moveFavorite, // Works on older Flutter too
+                  itemBuilder: (context, index) {
+                    final favorite = appState.favorites[index];
+                    final talkgroupNames = favorite['talkgroups']
+                        .map((tg) => tg['name'])
+                        .join(', ');
+                    final talkgroupIds =
+                        favorite['talkgroups'].map((tg) => tg['id']);
 
-        return ListTile(
-          key: ValueKey('${favorite['systemId']}:${talkgroupIds.join(',')}'),
-          leading: ReorderableDragStartListener(
-            index: index,
-            child: Icon(Icons.drag_handle),
-          ),
-          title: Text(talkgroupNames),
-          subtitle:
-              Text(systemNames[favorite['systemId']] ?? favorite['systemId']),
-          onTap: () => _open(context, favorite),
-          trailing: IconButton(
-              tooltip: 'Remove favorite',
-              onPressed: () async {
-                bool? confirmDelete = await showDialog(
-                  context: context,
-                  builder: (BuildContext context) {
-                    return AlertDialog(
-                      title: Text("Confirm Deletion"),
-                      content: Text(
-                          "Are you sure you want to remove this favorite?"),
-                      actions: [
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(context).pop(false); // Cancel deletion
+                    return ListTile(
+                      key: ValueKey(
+                          '${favorite['systemId']}:${talkgroupIds.join(',')}'),
+                      leading: ReorderableDragStartListener(
+                        index: index,
+                        child: Icon(Icons.drag_handle),
+                      ),
+                      title: Text(talkgroupNames),
+                      subtitle: Text(
+                          systemNames[favorite['systemId']] ??
+                              favorite['systemId']),
+                      onTap: () => _open(context, favorite),
+                      trailing: IconButton(
+                          tooltip: 'Remove favorite',
+                          onPressed: () async {
+                            bool? confirmDelete = await showDialog(
+                              context: context,
+                              builder: (BuildContext context) {
+                                return AlertDialog(
+                                  title: Text("Confirm Deletion"),
+                                  content: Text(
+                                      "Are you sure you want to remove this favorite?"),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () {
+                                        Navigator.of(context)
+                                            .pop(false); // Cancel deletion
+                                      },
+                                      child: Text("Cancel"),
+                                    ),
+                                    TextButton(
+                                      onPressed: () {
+                                        Navigator.of(context)
+                                            .pop(true); // Confirm deletion
+                                      },
+                                      child: Text("Delete"),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+
+                            if (confirmDelete == true) {
+                              appState.removeFavorite(favorite['systemId'],
+                                  favorite['talkgroups']);
+                            }
                           },
-                          child: Text("Cancel"),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(context).pop(true); // Confirm deletion
-                          },
-                          child: Text("Delete"),
-                        ),
-                      ],
+                          icon: Icon(Icons.delete)),
                     );
                   },
-                );
-
-                if (confirmDelete == true) {
-                  appState.removeFavorite(
-                      favorite['systemId'], favorite['talkgroups']);
-                }
-              },
-              icon: Icon(Icons.delete)),
-        );
-      },
+                ),
+        ),
+      ],
     );
   }
 }
