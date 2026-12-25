@@ -241,7 +241,7 @@ The server generates a VAPID key pair on first start and stores it in `companion
 
 How it works:
 
-1. Sign in and open **Notifications**.
+1. Sign in and open **Settings > Notifications**.
 2. Select **Start on this Device** and allow notifications.
 3. Add alert rules. Rules belong to the account and appear on every device.
 4. Only one device is active at a time. Starting on another device switches delivery to it. Other devices remain listed and can be removed.
@@ -303,7 +303,7 @@ The companion provides these features.
 - Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts.
 - Search historical calls by system, talkgroup, time range, and keyword.
 - Set a start page, add hidden systems, and back up settings.
-- Use Web Push notifications with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
+- Use Web Push notifications in **Settings > Notifications** with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
 - Manage system-level manual radio aliases at `/admin`; both web and mobile call cards show them before OTA aliases.
 
 ### Configure

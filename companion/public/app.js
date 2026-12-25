@@ -2111,7 +2111,7 @@
       return { name: 'systems' };
     }
     if (hash === '#/favorites') return { name: 'favorites' };
-    if (hash === '#/notifications') return { name: 'notifications' };
+    if (hash === '#/notifications') return { name: 'settings' };
     if (hash === '#/search') return { name: 'search' };
     if (hash === '#/settings') return { name: 'settings' };
     if (hash === '#/info') return { name: 'info' };
@@ -2221,9 +2221,6 @@
         break;
       case 'favorites':
         show(viewFavorites(root, token));
-        break;
-      case 'notifications':
-        show(viewNotifications(root, token));
         break;
       case 'search':
         show(viewSearch(root, token));
@@ -3283,6 +3280,13 @@
       </div>
 
       <div class="section">
+        <h2>Notifications</h2>
+        <div id="settings-notifications" class="mt-12">
+          <div class="spinner" role="status" aria-label="Loading notifications"></div>
+        </div>
+      </div>
+
+      <div class="section">
         <h2>Hidden Systems</h2>
         <div class="inline-form mt-12">
           <label class="field">System ID
@@ -3322,6 +3326,7 @@
     const startSetting = $('#start-setting', root);
     const hiddenList = $('#hidden-list', root);
     const account = $('#settings-account', root);
+    const notifications = $('#settings-notifications', root);
 
     function drawStartSetting() {
       const options = startPageOptions();
@@ -3537,6 +3542,7 @@
     drawStartSetting();
     drawHidden();
     drawAccount();
+    drawNotifications(notifications, token);
 
     root.addEventListener('click', async (event) => {
       if (event.target.closest('#add-hidden')) {
@@ -3621,35 +3627,20 @@
       : `r${Date.now()}${Math.random().toString(36).slice(2)}`;
   }
 
-  async function viewNotifications(root, token) {
+  async function drawNotifications(container, token) {
     if (!state.user) {
-      root.innerHTML = `<section class="page">
-        <div class="page-head"><h1>Notifications</h1></div>
-        <div class="section stack">
-          <p>Sign in to keep alert rules across your devices. Only one device
-            receives notifications at a time, and you choose it here.</p>
-          <p class="muted small">Notifications work in Chrome, Chromium,
-            Firefox, Edge, and Safari. On iPhone and iPad, add Clearcut to the
-            Home Screen first.</p>
-          <button type="button" class="primary" data-auth="login">Sign in</button>
-        </div>
-      </section>`;
-      root.addEventListener('click', (event) => {
-        if (event.target.closest('[data-auth]')) openAuth('login');
-      });
-      token.add(() => root.replaceChildren());
+      container.innerHTML = `<p class="muted small">Sign in to set up
+        notifications and keep alert rules across your devices. Only one device
+        receives notifications at a time. Notifications work in Chrome,
+        Chromium, Firefox, Edge, and Safari. On iPhone and iPad, add Clearcut to
+        the Home Screen first.</p>`;
+      container.onclick = null;
+      container.onchange = null;
       return;
     }
 
-    root.innerHTML = `<section class="page">
-      <div class="page-head">
-        <h1>Notifications</h1>
-        <p class="muted">One account, shared rules, one active device.</p>
-      </div>
-      <div id="notifications-body"><div class="spinner" role="status"></div></div>
-    </section>`;
-
-    const body = $('#notifications-body', root);
+    container.innerHTML =
+      '<div class="spinner" role="status" aria-label="Loading notifications"></div>';
     try {
       await loadNotifications();
     } catch (error) {
@@ -3660,10 +3651,15 @@
         render();
         return;
       }
-      body.innerHTML = `<div class="empty"><p>${esc(
+      container.innerHTML = `<div class="empty"><p>${esc(
         error.message || "Couldn't load notifications.",
       )}</p><button type="button" id="notifications-retry">Try Again</button></div>`;
-      $('#notifications-retry', body).addEventListener('click', () => render());
+      container.onclick = (event) => {
+        if (event.target.closest('#notifications-retry')) {
+          drawNotifications(container, token);
+        }
+      };
+      container.onchange = null;
       return;
     }
     if (token.cancelled) return;
@@ -3751,8 +3747,8 @@
       )
       .join('');
 
-    body.innerHTML = `<div class="section stack">
-      <h2>This Device</h2>
+    container.innerHTML = `<div class="stack">
+      <h3>This Device</h3>
       <p><strong>${esc(statusTitle)}</strong></p>
       <p class="muted small">${esc(statusText)}</p>
       <div class="buttons">${statusButtons.join('')}</div>
@@ -3763,15 +3759,15 @@
       }
     </div>
 
-    <div class="section">
-      <h2>Notification Devices</h2>
+    <div class="mt-12">
+      <h3>Notification Devices</h3>
       <div class="settings-list mt-8">${
         deviceRows || '<p class="muted small">No devices yet.</p>'
       }</div>
     </div>
 
-    <div class="section">
-      <h2>Alert Rules</h2>
+    <div class="mt-12">
+      <h3>Alert Rules</h3>
       <p class="muted small">Choose which named systems and talkgroups alert
         you. Rules apply wherever notifications are active.</p>
       <div class="settings-list mt-8">${
@@ -3784,19 +3780,15 @@
       </div>
     </div>`;
 
-    root.addEventListener('click', async (event) => {
+    container.onclick = async (event) => {
       const button = event.target.closest('button');
       if (!button) return;
-      if (button.closest('[data-auth]')) {
-        openAuth('login');
-        return;
-      }
       if (button.closest('[data-enable-push]')) {
         button.disabled = true;
         try {
           await enableNotifications(state.notifications);
           toast('Notifications are on for this device.');
-          render();
+          await drawNotifications(container, token);
         } catch (error) {
           toast(error.message || "Couldn't enable notifications.", 'error');
           button.disabled = false;
@@ -3817,7 +3809,7 @@
           await disableNotifications();
           await loadNotifications();
           toast('Notifications are off on this device.');
-          render();
+          await drawNotifications(container, token);
         } catch (error) {
           toast(error.message || "Couldn't stop notifications.", 'error');
         }
@@ -3829,7 +3821,7 @@
           const data = await api('/api/notifications/test', { method: 'POST' });
           state.notifications = data;
           toast('Test sent. It should arrive shortly.');
-          render();
+          await drawNotifications(container, token);
         } catch (error) {
           toast(error.message || "Couldn't send a test.", 'error');
         } finally {
@@ -3875,14 +3867,14 @@
           );
           state.notifications = data;
           toast('Notification device removed.');
-          render();
+          await drawNotifications(container, token);
         } catch (error) {
           toast(error.message || "Couldn't remove that device.", 'error');
         }
       }
-    });
+    };
 
-    root.addEventListener('change', async (event) => {
+    container.onchange = async (event) => {
       const toggle = event.target.closest('[data-rule-toggle]');
       if (!toggle) return;
       const rule = state.notifications.rules.find(
@@ -3902,9 +3894,7 @@
         toggle.checked = previous;
         toast(error.message || "Couldn't save that rule.", 'error');
       }
-    });
-
-    token.add(() => root.replaceChildren());
+    };
   }
 
   async function openRuleEditor(rule = null) {
