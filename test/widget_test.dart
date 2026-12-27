@@ -3189,6 +3189,33 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('a long press copies the call ID', (tester) async {
+        final api = FakeApi()
+          ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform,
+            (methodCall) async {
+          if (methodCall.method == 'Clipboard.setData') {
+            copied = (methodCall.arguments as Map)['text'];
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(
+            SystemChannels.platform, null));
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          await tester.longPress(find.text('hello'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Copy Call ID'));
+          await tester.pumpAndSettle();
+          expect(copied, 'a');
+          expect(find.text('Call ID copied.'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
       testWidgets('a long press copies the audio link', (tester) async {
         final api = FakeApi()
           ..latestCalls = [call('a', 10, transcript: {'text': 'hello'})];
@@ -3440,6 +3467,7 @@ void main() {
 
         await tester.longPress(find.text('fire on main'));
         await tester.pumpAndSettle();
+        expect(find.text('Copy Call ID'), findsOneWidget);
         expect(find.text('Copy Audio Link'), findsOneWidget);
         expect(find.text('Download Audio'), findsOneWidget);
         expect(find.text('Correct Transcript'), findsOneWidget);

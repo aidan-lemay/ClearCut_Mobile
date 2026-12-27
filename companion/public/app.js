@@ -712,11 +712,10 @@
     </article>`;
   }
 
-  async function copyAudioLink(file) {
-    const text = directAudioUrl(file);
+  async function copyText(text, successMessage, errorMessage) {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Audio link copied.');
+      toast(successMessage);
     } catch {
       const helper = document.createElement('textarea');
       helper.className = 'clipboard-helper';
@@ -725,12 +724,26 @@
       helper.select();
       try {
         document.execCommand('copy');
-        toast('Audio link copied.');
+        toast(successMessage);
       } catch {
-        toast("Couldn't copy the link.", 'error');
+        toast(errorMessage, 'error');
       }
       helper.remove();
     }
+  }
+
+  async function copyAudioLink(file) {
+    await copyText(
+      directAudioUrl(file),
+      'Audio link copied.',
+      "Couldn't copy the link.",
+    );
+  }
+
+  async function copyCallId(call) {
+    const id = call.id == null ? '' : String(call.id).trim();
+    if (!id) return;
+    await copyText(id, 'Call ID copied.', "Couldn't copy the call ID.");
   }
 
   async function downloadCallAudio(call) {
@@ -757,7 +770,9 @@
     const file = call.audioFile;
     const body = document.createElement('div');
     body.className = 'action-list';
+    const hasId = call.id != null && String(call.id).trim() !== '';
     body.innerHTML = `
+      <button type="button" class="action-item" data-act="copy-id" ${hasId ? '' : 'disabled'}>Copy call ID</button>
       <button type="button" class="action-item" data-act="copy" ${file ? '' : 'disabled'}>Copy audio link</button>
       <button type="button" class="action-item" data-act="download" ${file ? '' : 'disabled'}>Download audio</button>
       <button type="button" class="action-item" data-act="correct">Correct transcript</button>`;
@@ -770,7 +785,10 @@
       const button = event.target.closest('[data-act]');
       if (!button || button.disabled) return;
       const action = button.dataset.act;
-      if (action === 'copy') {
+      if (action === 'copy-id') {
+        modal.close();
+        await copyCallId(call);
+      } else if (action === 'copy') {
         modal.close();
         await copyAudioLink(file);
       } else if (action === 'download') {

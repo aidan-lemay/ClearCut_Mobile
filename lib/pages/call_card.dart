@@ -186,6 +186,13 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: Icon(Icons.tag),
+              title: Text('Copy Call ID'),
+              enabled: call['id'] != null &&
+                  call['id'].toString().trim().isNotEmpty,
+              onTap: () => Navigator.of(context).pop(() => _copyCallId(call)),
+            ),
+            ListTile(
               leading: Icon(Icons.link),
               title: Text('Copy Audio Link'),
               enabled: audioFile != null,
@@ -212,6 +219,13 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
     );
     // Run once the sheet has closed, so messages and dialogs show over the page.
     if (mounted) action?.call();
+  }
+
+  Future<void> _copyCallId(Map<String, dynamic> call) async {
+    final id = call['id']?.toString().trim() ?? '';
+    if (id.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: id));
+    showMessage('Call ID copied.');
   }
 
   Future<void> _copyAudioLink(Map<String, dynamic> call) async {

@@ -203,6 +203,7 @@ Use these controls to find systems, play calls, and manage favorites.
 - **Talkgroups** shows each talkgroup's ID and hides talkgroups with no calls. Searching by name, description, or ID includes talkgroups with no calls. **Show only transcribed talkgroups** hides those without transcripts and remembers its last setting. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
 - **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Auto-play new calls** plays each call as it arrives. **Search Calls** searches the transcripts and looks back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
 - **Long press a call** for more actions:
+  - **Copy Call ID** copies the call's ID.
   - **Copy Audio Link** copies a link to the call's audio for a message or browser.
   - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.
   - **Correct Transcript** lets you fix a transcript's mistakes or write one for a call without a transcript. Corrections go to Clearcut Mobile's server to make transcripts more accurate. They include a random ID for this app install and your IP address, which stop spam. No account or access key is needed. If you are offline, the app keeps the correction and sends it later.
