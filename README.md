@@ -186,7 +186,7 @@ Use the app to listen to systems, save favorites, and move your setup between ph
 
 #### Installing
 
-Install the app from an APK file; it is not on the Play Store.
+Install the app from [Google Play](https://play.google.com/store/apps/details?id=com.aidanlemay.clearcut_mobile), or from an APK file.
 
 1. Copy the APK to your phone.
 2. Open the APK file.

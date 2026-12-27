@@ -4813,7 +4813,7 @@
       <div class="section stack">
         <h2>Links</h2>
         <div class="info-links">
-          <a class="button" href="https://github.com/aidan-lemay/ClearCut_Mobile/releases" target="_blank" rel="noreferrer">Clearcut Mobile app</a>
+          <a class="button" href="https://play.google.com/store/apps/details?id=com.aidanlemay.clearcut_mobile" target="_blank" rel="noreferrer">Clearcut Mobile app</a>
           <a class="button" href="https://github.com/aidan-lemay/ClearCut_Mobile" target="_blank" rel="noreferrer">Project on GitHub</a>
           <a class="button" href="https://aidanlemay.com" target="_blank" rel="noreferrer">Aidan LeMay's website</a>
           <a class="button" href="mailto:clearcutfeedback@aidanlemay.com?subject=Clearcut%20Web%20Companion%20Feedback">Email feedback</a>
