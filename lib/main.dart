@@ -150,6 +150,8 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   static const _accountTokenKey = 'accountToken';
   static const _accountUsernameKey = 'accountUsername';
   static const _accountFavoritesKey = 'accountFavorites';
+  static const _favoritesConflictIgnoredKey =
+      'favoritesConflictCardIgnored';
 
   dynamic current;
   List<dynamic>? apiData;
@@ -184,6 +186,9 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   String? accountUsername;
   AccountConflict? accountConflict;
   String? accountSyncError;
+
+  /// Whether the user hid the differing-favorites card on the Favorites page.
+  bool favoritesConflictCardIgnored = false;
   late final Future<void> favoritesLoaded;
   Future<void> _accountSaveChain = Future.value();
   bool _disposed = false;
@@ -213,6 +218,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     notifications.load();
     _retryCorrections();
     _restoreAccount();
+    _loadFavoritesConflictCardIgnored();
     AppThemeColor.load().then((loaded) {
       themeColor = loaded;
       notifyListeners();
@@ -242,6 +248,33 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     themeColor = color;
     notifyListeners();
     await color.save();
+  }
+
+  Future<void> _loadFavoritesConflictCardIgnored() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ignored = prefs.getBool(_favoritesConflictIgnoredKey) ?? false;
+      if (!_disposed && ignored != favoritesConflictCardIgnored) {
+        favoritesConflictCardIgnored = ignored;
+        _notify();
+      }
+    } catch (error) {
+      print('Error loading favorites conflict setting: $error');
+    }
+  }
+
+  /// Hides the differing-favorites card on the Favorites page for good. The
+  /// conflict stays visible in Settings > Account until resolved.
+  Future<void> ignoreFavoritesConflictCard() async {
+    if (favoritesConflictCardIgnored) return;
+    favoritesConflictCardIgnored = true;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_favoritesConflictIgnoredKey, true);
+    } catch (error) {
+      print('Error saving favorites conflict setting: $error');
+    }
   }
 
   /// The page the app opens on. [startPageLoaded] completes once it's been

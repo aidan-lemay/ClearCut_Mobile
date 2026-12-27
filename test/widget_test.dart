@@ -1706,6 +1706,7 @@ void main() {
 
       testWidgets('a saved session loads and syncs account favorites',
           (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         api.accounts['aidan'] = 'password123';
         api.accountFavorites['aidan'] = [favoriteOf(2)];
@@ -1715,11 +1716,10 @@ void main() {
           'accountUsername': 'aidan',
         });
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           final state = stateOf(tester);
           expect(state.accountSignedIn, isTrue);
           expect(find.text('@aidan'), findsOneWidget);
-          expect(find.text('TG2'), findsOneWidget);
           expect(favoriteIds(state.favorites), [2]);
 
           state.addFavorite('sys', [talkgroup(3, 'TG3')]);
@@ -1750,6 +1750,7 @@ void main() {
 
       testWidgets('signing out can keep the pre-login phone favorites',
           (tester) async {
+        useTallScreen(tester);
         final api = FakeApi();
         api.accounts['aidan'] = 'password123';
         api.accountFavorites['aidan'] = [favoriteOf(1)];
@@ -1760,7 +1761,7 @@ void main() {
           'favorites': jsonEncode([favoriteOf(1)]),
         });
         await http.runWithClient(() async {
-          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
           final state = stateOf(tester);
           expect(favoriteIds(state.favorites), [1]);
 
@@ -1788,6 +1789,61 @@ void main() {
           final prefs = await SharedPreferences.getInstance();
           expect(prefs.getString('favorites'), contains('TG1'));
           expect(prefs.getString('favorites'), isNot(contains('TG2')));
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('favorites hide the signed-in header when lists match',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(1)];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          expect(find.text('@aidan'), findsNothing);
+          expect(find.byKey(Key('account-sign-out')), findsNothing);
+          expect(find.text('TG1'), findsOneWidget);
+          await clearMessages(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('favorites ignore hides the conflict card for good',
+          (tester) async {
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [favoriteOf(2)];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          expect(
+              find.text(
+                  'Favorites on this phone and your account are different.'),
+              findsOneWidget);
+          expect(find.byKey(Key('account-resolve')), findsOneWidget);
+          expect(find.byKey(Key('account-sign-out')), findsNothing);
+
+          await tester.tap(find.byKey(Key('account-ignore')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(Key('account-resolve')), findsNothing);
+          expect(find.text('TG2'), findsOneWidget);
+          await leave(tester);
+
+          useTallScreen(tester);
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
+          expect(find.text('@aidan'), findsOneWidget);
+          expect(find.byKey(Key('account-resolve')), findsOneWidget);
+          expect(find.byKey(Key('account-sign-out')), findsOneWidget);
           await clearMessages(tester);
         }, () => api.client);
       });

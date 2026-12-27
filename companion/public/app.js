@@ -1017,6 +1017,25 @@
     return state.user ? state.favoritesAccount : state.favoritesLocal;
   }
 
+  function favoritesDiffer() {
+    return Boolean(state.user) &&
+      !sameFavorites(state.favoritesLocal, state.favoritesAccount);
+  }
+
+  function favoritesConflictIgnored() {
+    return storage.get('favoritesConflictIgnored', false) === true;
+  }
+
+  function copyBrowserFavoritesToAccount() {
+    const added = mergeFavorites(copyFavorites(state.favoritesLocal), false);
+    render();
+    toast(
+      added > 0
+        ? `Copied ${added} favorite${added === 1 ? '' : 's'} to your account.`
+        : 'Those favorites were already in your account.',
+    );
+  }
+
   function isFavorite(systemId, talkgroups) {
     const key = favoriteKey({ systemId, talkgroups });
     return favorites().some((favorite) => favoriteKey(favorite) === key);
@@ -1305,10 +1324,23 @@
       openAuth('login');
       return;
     }
+    const differ = favoritesDiffer();
+    const localCount = state.favoritesLocal.length;
+    const accountCount = state.favoritesAccount.length;
     const body = document.createElement('div');
     body.innerHTML = `<p>Signed in as <strong>@${esc(state.user.username)}</strong>.</p>
-      <p class="small muted">Your favorites and notification rules are saved to this account.</p>`;
-    showModal({
+      <p class="small muted">Your favorites and notification rules are saved to this account.</p>
+      ${
+        differ
+          ? `<p><strong>Browser and account favorites are different.</strong>
+              This browser has ${localCount} favorite${localCount === 1 ? '' : 's'}
+              and @${esc(state.user.username)} has ${accountCount} favorite${accountCount === 1 ? '' : 's'}.</p>
+             <div class="buttons">
+               <button type="button" data-copy-local>Copy Browser Favorites to Account</button>
+             </div>`
+          : ''
+      }`;
+    const modal = showModal({
       title: 'Account',
       body,
       actions: [
@@ -1322,6 +1354,12 @@
           },
         },
       ],
+    });
+    body.addEventListener('click', (event) => {
+      if (event.target.closest('[data-copy-local]')) {
+        modal.close();
+        copyBrowserFavoritesToAccount();
+      }
     });
   }
 
@@ -2943,13 +2981,19 @@
     const toolbar = $('#fav-toolbar', root);
     const list = $('#fav-list', root);
     function drawAccount() {
-      if (state.user) {
+      if (
+        state.user &&
+        favoritesDiffer() &&
+        !favoritesConflictIgnored()
+      ) {
         account.innerHTML = `<div class="account-card">
           <div class="account-main">
             <h2>@${esc(state.user.username)}</h2>
+            <p class="small muted">Browser favorites and account favorites are different.</p>
           </div>
           <div class="account-actions">
-            <button type="button" data-logout>Sign out</button>
+            <button type="button" data-account-resolve>Resolve</button>
+            <button type="button" data-ignore-fav-conflict>Ignore</button>
           </div>
         </div>`;
       } else {
@@ -2962,9 +3006,6 @@
       toolbar.innerHTML = `
         <button type="button" data-export ${listNow.length === 0 ? 'disabled' : ''}>Export Favorites</button>
         <button type="button" data-import>Import Favorites</button>
-        ${state.user && state.favoritesLocal.length > 0
-          ? '<button type="button" data-copy-local>Copy Browser Favorites to Account</button>'
-          : ''}
         <span class="spacer"></span>
         <span class="muted small">${listNow.length} favorite${listNow.length === 1 ? '' : 's'}</span>`;
     }
@@ -3009,10 +3050,6 @@
         openAuth(auth.dataset.auth);
         return;
       }
-      if (event.target.closest('[data-logout]')) {
-        await logout();
-        return;
-      }
       if (event.target.closest('[data-export]')) {
         exportFavorites();
         return;
@@ -3021,14 +3058,14 @@
         await importFavoritesFile();
         return;
       }
-      if (event.target.closest('[data-copy-local]')) {
-        const added = mergeFavorites(copyFavorites(state.favoritesLocal), false);
-        draw();
-        toast(
-          added > 0
-            ? `Copied ${added} favorite${added === 1 ? '' : 's'} to your account.`
-            : 'Those favorites were already in your account.',
-        );
+      if (event.target.closest('[data-account-resolve]')) {
+        openAccountModal();
+        return;
+      }
+      if (event.target.closest('[data-ignore-fav-conflict]')) {
+        storage.set('favoritesConflictIgnored', true);
+        drawAccount();
+        toast('Favorites differences will stay in Settings > Account.');
         return;
       }
       const open = event.target.closest('[data-open-fav]');
@@ -3449,8 +3486,15 @@
 
     function drawAccount() {
       if (state.user) {
-        account.innerHTML = `<span class="small">Signed in as <strong>@${esc(state.user.username)}</strong>.</span>
-          <button type="button" data-account-open>Account</button>`;
+        account.innerHTML = `<div class="stack">
+          <span class="small">Signed in as <strong>@${esc(state.user.username)}</strong>.</span>
+          ${
+            favoritesDiffer()
+              ? '<span class="small">Browser and account favorites are different. Open Account to copy browser favorites.</span>'
+              : ''
+          }
+          <div><button type="button" data-account-open>Account</button></div>
+        </div>`;
       } else {
         account.innerHTML = `<button type="button" class="primary" data-auth="login">Sign in</button>
           <button type="button" data-auth="register">Create account</button>`;
