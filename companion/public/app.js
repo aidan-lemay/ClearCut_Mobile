@@ -1077,7 +1077,16 @@
   }
 
   function favoritesDiffer() {
+    // A browser with no saved favorites isn't a conflict; the account favorites
+    // are simply in use. Only warn when there are browser favorites to compare.
     return Boolean(state.user) &&
+      state.favoritesLocal.length > 0 &&
+      !sameFavorites(state.favoritesLocal, state.favoritesAccount);
+  }
+
+  function accountFavoritesCanCopyToBrowser() {
+    return Boolean(state.user) &&
+      state.favoritesAccount.length > 0 &&
       !sameFavorites(state.favoritesLocal, state.favoritesAccount);
   }
 
@@ -1092,6 +1101,17 @@
       added > 0
         ? `Copied ${added} favorite${added === 1 ? '' : 's'} to your account.`
         : 'Those favorites were already in your account.',
+    );
+  }
+
+  function copyAccountFavoritesToBrowser() {
+    if (!state.user) return;
+    const count = state.favoritesAccount.length;
+    state.favoritesLocal = copyFavorites(state.favoritesAccount);
+    storage.set('favorites', state.favoritesLocal);
+    render();
+    toast(
+      `Copied ${count} favorite${count === 1 ? '' : 's'} to this browser.`,
     );
   }
 
@@ -1403,6 +1423,7 @@
       return;
     }
     const differ = favoritesDiffer();
+    const copyAccountToBrowser = accountFavoritesCanCopyToBrowser();
     const localCount = state.favoritesLocal.length;
     const accountCount = state.favoritesAccount.length;
     const body = document.createElement('div');
@@ -1412,9 +1433,14 @@
         differ
           ? `<p><strong>Browser and account favorites are different.</strong>
               This browser has ${localCount} favorite${localCount === 1 ? '' : 's'}
-              and @${esc(state.user.username)} has ${accountCount} favorite${accountCount === 1 ? '' : 's'}.</p>
-             <div class="buttons">
-               <button type="button" data-copy-local>Copy Browser Favorites to Account</button>
+              and @${esc(state.user.username)} has ${accountCount} favorite${accountCount === 1 ? '' : 's'}.</p>`
+          : ''
+      }
+      ${
+        differ || copyAccountToBrowser
+          ? `<div class="buttons">
+               ${differ ? '<button type="button" data-copy-local>Copy Browser Favorites to Account</button>' : ''}
+               ${copyAccountToBrowser ? '<button type="button" data-copy-account>Copy Account Favorites to Browser</button>' : ''}
              </div>`
           : ''
       }`;
@@ -1437,6 +1463,9 @@
       if (event.target.closest('[data-copy-local]')) {
         modal.close();
         copyBrowserFavoritesToAccount();
+      } else if (event.target.closest('[data-copy-account]')) {
+        modal.close();
+        copyAccountFavoritesToBrowser();
       }
     });
   }
@@ -3874,7 +3903,7 @@
           <span class="small">Signed in as <strong>@${esc(state.user.username)}</strong>.</span>
           ${
             favoritesDiffer()
-              ? '<span class="small">Browser and account favorites are different. Open Account to copy browser favorites.</span>'
+              ? '<span class="small">Browser and account favorites are different. Open Account to copy favorites.</span>'
               : ''
           }
           <div><button type="button" data-account-open>Account</button></div>
