@@ -325,7 +325,12 @@ class _ListenerPageState extends State<ListenerPage>
   Future<void> _focusCall(Map<String, dynamic> call) async {
     final id = call['id']?.toString().trim();
     if (id == null || id.isEmpty) return;
+    if (transcriptQuery.isNotEmpty) _searchController.clear();
     setState(() {
+      // Leave any transcript search so the call is shown with the rest of
+      // the stream for context.
+      transcriptQuery = '';
+      _searchPagesLeft = _searchPageLimit;
       _focusedCallId = id;
       _focusedStartTime = call['startTime'] as int?;
       _userScrolled = false;
@@ -372,6 +377,7 @@ class _ListenerPageState extends State<ListenerPage>
   /// into view.
   Future<void> _scrollToHighlightedCall() async {
     await WidgetsBinding.instance.endOfFrame;
+    var restarted = false;
     for (var step = 0; step < 500 && mounted && !_userScrolled; step++) {
       final card = _highlightKey.currentContext;
       if (card != null) {
@@ -386,7 +392,15 @@ class _ListenerPageState extends State<ListenerPage>
       }
       if (!_scrollController.hasClients) return;
       final position = _scrollController.position;
-      if (position.pixels >= position.maxScrollExtent) return;
+      if (position.pixels >= position.maxScrollExtent) {
+        if (!restarted && position.pixels > 0) {
+          restarted = true;
+          _scrollController.jumpTo(0);
+          await WidgetsBinding.instance.endOfFrame;
+          continue;
+        }
+        return;
+      }
       _scrollController.jumpTo(math.min(
           position.pixels + position.viewportDimension,
           position.maxScrollExtent));

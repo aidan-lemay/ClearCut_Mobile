@@ -2712,6 +2712,11 @@
         ? call.startTime
         : null;
       if (!calls.some(isHighlightedCall)) return;
+      // Leave any transcript search so the call appears with the rest of the
+      // stream for context.
+      search = '';
+      searchInput.value = '';
+      pagesLeft = 12;
       drawCalls();
       scrollToFocusedCall();
     }

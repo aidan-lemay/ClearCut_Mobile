@@ -2990,6 +2990,39 @@ void main() {
         }, () => api.client);
       });
 
+      testWidgets('opening a search result in the timeline clears the search',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi()
+          ..latestCalls = [
+            call('a', 30, transcript: {'text': 'other context'}),
+            call('b', 20, transcript: {'text': 'fire on main'}),
+          ];
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          await tester.enterText(find.byType(TextField), 'fire');
+          await tester.pumpAndSettle();
+          expect(find.text('fire on main'), findsOneWidget);
+          expect(find.text('other context'), findsNothing);
+
+          await tester.longPress(find.text('fire on main'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('call-action-open-timeline')));
+          await tester.pumpAndSettle();
+
+          expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+              isEmpty);
+          expect(find.text('other context'), findsOneWidget);
+          expect(
+              find.descendant(
+                  of: find.byKey(ValueKey('highlighted-call')),
+                  matching: find.text('fire on main')),
+              findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
       testWidgets('search stops after its page limit and can continue',
           (tester) async {
         final api = FakeApi()
