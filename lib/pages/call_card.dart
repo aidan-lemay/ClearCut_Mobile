@@ -20,6 +20,7 @@ class CallCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onTranscribe;
   final VoidCallback onLongPress;
+  final VoidCallback? onTap;
 
   const CallCard({
     super.key,
@@ -32,6 +33,7 @@ class CallCard extends StatelessWidget {
     required this.onPlay,
     required this.onTranscribe,
     required this.onLongPress,
+    this.onTap,
   });
 
   @override
@@ -60,6 +62,7 @@ class CallCard extends StatelessWidget {
       child: Semantics(
         onLongPressHint: 'show call actions',
         child: ListTile(
+          onTap: onTap,
           onLongPress: onLongPress,
           title: Text(
             talkgroupName,

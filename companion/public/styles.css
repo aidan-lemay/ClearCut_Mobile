@@ -275,6 +275,12 @@ input:disabled { background: var(--page); color: var(--dim); }
 /* --- calls --- */
 .selected-tgs { color: var(--dim); font-size: .875rem; }
 .call-card { padding: .65rem .75rem; }
+.call-card.clickable { cursor: pointer; }
+.call-card.clickable:hover { background: var(--button); }
+.call-card.highlighted {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .call-tg { display: inline-block; color: var(--accent); font-weight: 600; text-decoration: underline; overflow-wrap: anywhere; }
 .call-source { color: var(--dim); font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .call-meta { color: var(--dim); font-size: .875rem; margin-top: .2rem; font-variant-numeric: tabular-nums; }

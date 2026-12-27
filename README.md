@@ -202,6 +202,7 @@ Use these controls to find systems, play calls, and manage favorites.
 - **Systems** lists the radio systems on Clearcut. Pick one to see its talkgroups.
 - **Talkgroups** shows each talkgroup's ID and hides talkgroups with no calls. Searching by name, description, or ID includes talkgroups with no calls. **Show only transcribed talkgroups** hides those without transcripts and remembers its last setting. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
 - **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Auto-play new calls** plays each call as it arrives. **Search Calls** searches the transcripts and looks back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
+- **Advanced Search** finds historical calls. Tap a result to open that call in its stream, highlighted; Back returns to the results.
 - **Long press a call** for more actions:
   - **Copy Call ID** copies the call's ID.
   - **Copy Audio Link** copies a link to the call's audio for a message or browser.

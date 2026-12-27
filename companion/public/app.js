@@ -674,7 +674,15 @@
 
   function callCardHtml(
     call,
-    { talkgroupName, playing, transcribing, aliases = {}, systemId = '' },
+    {
+      talkgroupName,
+      playing,
+      transcribing,
+      aliases = {},
+      systemId = '',
+      clickable = false,
+      highlighted = false,
+    },
   ) {
     const id = esc(String(call.id));
     const transcript = transcriptOf(call);
@@ -693,7 +701,7 @@
     const talkgroupHtml = talkgroupHref
       ? `<a class="call-tg" href="${esc(talkgroupHref)}">${talkgroupLabel}</a>`
       : `<div class="call-tg">${talkgroupLabel}</div>`;
-    return `<article class="call-card" data-call-id="${id}">
+    return `<article class="call-card${clickable ? ' clickable' : ''}${highlighted ? ' highlighted' : ''}" data-call-id="${id}">
       ${talkgroupHtml}
       ${sources.map((label) => `<div class="call-source">${esc(label)}</div>`).join('')}
       ${transcript ? `<div class="transcript">${esc(transcript)}</div>` : ''}
@@ -2203,7 +2211,17 @@
         .map((value) => Number(value))
         .filter((value) => Number.isInteger(value));
       if (SYSTEM_ID.test(systemId) && tgIds.length > 0) {
-        return { name: 'listen', systemId, tgIds };
+        const callId = query.get('call') || '';
+        const rawStart = Number(query.get('ts'));
+        const highlightStartTime =
+          Number.isFinite(rawStart) && rawStart > 0 ? rawStart : null;
+        return {
+          name: 'listen',
+          systemId,
+          tgIds,
+          highlightCallId: callId || null,
+          highlightStartTime,
+        };
       }
       return { name: 'systems' };
     }
@@ -2247,6 +2265,7 @@
   }
 
   let activeToken = null;
+  let searchReturn = null;
 
   function startToken() {
     if (activeToken) {
@@ -2287,6 +2306,12 @@
     setMenu(false);
     const token = startToken();
     const route = parseRoute();
+    if (
+      route.name !== 'search' &&
+      !(route.name === 'listen' && route.highlightCallId)
+    ) {
+      searchReturn = null;
+    }
     updateNav(route);
     // A fresh element per view drops every listener the last view attached.
     // Views attach click handlers to their root and lists; reusing one element
@@ -2314,7 +2339,16 @@
         show(viewTalkgroups(root, route.systemId, token));
         break;
       case 'listen':
-        show(viewListener(root, route.systemId, route.tgIds, token));
+        show(
+          viewListener(
+            root,
+            route.systemId,
+            route.tgIds,
+            token,
+            route.highlightCallId,
+            route.highlightStartTime,
+          ),
+        );
         break;
       case 'favorites':
         show(viewFavorites(root, token));
@@ -2540,7 +2574,14 @@
 
   // --------------------------------------------------------------- Listener
 
-  async function viewListener(root, systemId, tgIds, token) {
+  async function viewListener(
+    root,
+    systemId,
+    tgIds,
+    token,
+    highlightCallId = null,
+    highlightStartTime = null,
+  ) {
     let talkgroups = [];
     if (talkgroupCache.has(systemId)) {
       const all = talkgroupCache.get(systemId);
@@ -2629,6 +2670,16 @@
     let search = '';
     let pagesLeft = 12;
     const transcribing = new Set();
+    let revealing = Boolean(highlightCallId);
+
+    function isHighlightedCall(call) {
+      if (!call || !highlightCallId) return false;
+      if (String(call.id) === String(highlightCallId)) return true;
+      return (
+        Array.isArray(call.replacesCallIds) &&
+        call.replacesCallIds.some((id) => String(id) === String(highlightCallId))
+      );
+    }
 
     function talkgroupName(id) {
       const tg = talkgroups.find((item) => Number(item.id) === Number(id));
@@ -2704,6 +2755,7 @@
               transcribing: transcribing.has(String(call.id)),
               aliases: systemAliases,
               systemId,
+              highlighted: isHighlightedCall(call),
             }),
           )
           .join('');
@@ -2797,6 +2849,7 @@
     function maybeLoadMore() {
       if (
         token.cancelled ||
+        revealing ||
         initialLoading ||
         loadingMore ||
         !hasMore ||
@@ -2881,6 +2934,54 @@
     });
 
     await fetchLatest();
+    if (token.cancelled) return;
+
+    async function revealHighlightedCall() {
+      if (!highlightCallId) return;
+      try {
+        let pages = 0;
+        while (
+          !token.cancelled &&
+          !calls.some(isHighlightedCall) &&
+          hasMore &&
+          !loadMoreFailed &&
+          pages < 20
+        ) {
+          const oldest = calls.length
+            ? calls[calls.length - 1].startTime
+            : null;
+          if (
+            highlightStartTime != null &&
+            oldest != null &&
+            oldest < highlightStartTime
+          ) {
+            break;
+          }
+          pages++;
+          const before = calls.length;
+          await fetchMore();
+          if (calls.length === before) break;
+        }
+        if (token.cancelled) return;
+        if (!calls.some(isHighlightedCall)) {
+          toast("Couldn't find that call.");
+          return;
+        }
+        drawCalls();
+        requestAnimationFrame(() => {
+          const target = calls.find(isHighlightedCall);
+          if (!target) return;
+          const card = list.querySelector(
+            `[data-call-id="${CSS.escape(String(target.id))}"]`,
+          );
+          card?.scrollIntoView({ block: 'center' });
+        });
+      } finally {
+        revealing = false;
+      }
+    }
+
+    if (highlightCallId) await revealHighlightedCall();
     if (token.cancelled) return;
 
     const streamUrl =
@@ -4579,6 +4680,30 @@
     let tgFilter = '';
     let request = 0;
     const transcribing = new Set();
+    const savedSearch = searchReturn;
+    searchReturn = null;
+    let restoreScrollY = 0;
+    if (savedSearch) {
+      systemId = savedSearch.systemId || systemId;
+      selected = new Set(savedSearch.selected || []);
+      selectedNames = new Map(savedSearch.selectedNames || []);
+      keyword = savedSearch.keyword || '';
+      start = savedSearch.start || '';
+      end = savedSearch.end || '';
+      results = (savedSearch.results || []).slice();
+      reached = Boolean(savedSearch.reached);
+      rangeStart = savedSearch.rangeStart ?? null;
+      nextBefore = savedSearch.nextBefore ?? null;
+      activeSystemId = savedSearch.activeSystemId ?? null;
+      activeTalkgroups = savedSearch.activeTalkgroups || '';
+      activeAliases = { ...(savedSearch.activeAliases || {}) };
+      activeKeyword = savedSearch.activeKeyword || '';
+      progress = savedSearch.progress || '';
+      error = savedSearch.error || '';
+      sortOrder = savedSearch.sortOrder || 'newest';
+      tgFilter = savedSearch.tgFilter || '';
+      restoreScrollY = savedSearch.scrollY || 0;
+    }
 
     root.innerHTML = `<section class="page">
       <div class="page-head">
@@ -4652,6 +4777,12 @@
     const resultsEl = $('#search-results', root);
     const footer = $('#search-footer', root);
     const runButton = $('#search-run', root);
+
+    systemSelect.value = systemId;
+    startInput.value = start;
+    endInput.value = end;
+    keywordInput.value = keyword;
+    tgFilterInput.value = tgFilter;
 
     if (!systemId) {
       resultsEl.innerHTML = `<div class="empty"><p>No systems loaded. Add one in Settings.</p></div>`;
@@ -4797,6 +4928,7 @@
               transcribing: transcribing.has(String(call.id)),
               aliases: activeAliases,
               systemId,
+              clickable: true,
             }),
           )
           .join('');
@@ -5056,31 +5188,79 @@
 
     runButton.addEventListener('click', runSearch);
 
+    function rememberSearchForReturn() {
+      searchReturn = {
+        systemId,
+        selected: [...selected],
+        selectedNames: [...selectedNames],
+        keyword,
+        start,
+        end,
+        results: results.slice(),
+        reached,
+        rangeStart,
+        nextBefore,
+        activeSystemId,
+        activeTalkgroups,
+        activeAliases: { ...activeAliases },
+        activeKeyword,
+        progress,
+        error,
+        sortOrder,
+        tgFilter,
+        scrollY: window.scrollY,
+      };
+    }
+
     resultsEl.addEventListener('click', async (event) => {
       if (event.target.closest('#search-retry')) {
         runSearch();
         return;
       }
       const action = event.target.closest('[data-call-action]');
-      if (!action) return;
-      const card = action.closest('[data-call-id]');
+      if (action) {
+        const card = action.closest('[data-call-id]');
+        if (!card) return;
+        const call = results.find(
+          (item) => String(item.id) === card.dataset.callId,
+        );
+        if (!call) return;
+        if (action.dataset.callAction === 'play') {
+          playCall(call);
+          draw();
+        } else if (action.dataset.callAction === 'menu') {
+          showCallActions(call, activeSystemId || systemId);
+        } else if (action.dataset.callAction === 'transcribe') {
+          await transcribeCall(call, activeSystemId || systemId, {
+            transcribing,
+            rerender: draw,
+            reload: runSearch,
+          });
+        }
+        return;
+      }
+      if (event.target.closest('button, a')) return;
+      const card = event.target.closest('[data-call-id]');
       if (!card) return;
       const call = results.find(
         (item) => String(item.id) === card.dataset.callId,
       );
       if (!call) return;
-      if (action.dataset.callAction === 'play') {
-        playCall(call);
-        draw();
-      } else if (action.dataset.callAction === 'menu') {
-        showCallActions(call, activeSystemId || systemId);
-      } else if (action.dataset.callAction === 'transcribe') {
-        await transcribeCall(call, activeSystemId || systemId, {
-          transcribing,
-          rerender: draw,
-          reload: runSearch,
-        });
-      }
+      const targetSystem = activeSystemId || systemId;
+      const tgId = Number(call.talkgroup);
+      const tgParam =
+        Number.isInteger(tgId) && tgId > 0
+          ? String(tgId)
+          : activeTalkgroups || String(selected.values().next().value ?? '');
+      if (!SYSTEM_ID.test(targetSystem || '') || !tgParam) return;
+      rememberSearchForReturn();
+      const params = new URLSearchParams({
+        system: targetSystem,
+        tg: tgParam,
+      });
+      if (call.id != null) params.set('call', String(call.id));
+      if (call.startTime != null) params.set('ts', String(call.startTime));
+      go(`#/listen?${params.toString()}`);
     });
 
     footer.addEventListener('click', (event) => {
@@ -5089,6 +5269,9 @@
 
     await loadTalkgroups();
     draw();
+    if (restoreScrollY > 0) {
+      requestAnimationFrame(() => window.scrollTo(0, restoreScrollY));
+    }
   }
 
   // ---------------------------------------------------------------- Startup

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/call_card.dart';
 import 'package:clearcut_mobile/pages/favorites_sheet.dart';
+import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/services/aliases.dart';
 import 'package:clearcut_mobile/services/api.dart';
 import 'package:clearcut_mobile/services/audio_files.dart';
@@ -687,6 +688,23 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
         ? 'Unknown talkgroup'
         : (_selected[talkgroupId]?['name'] ?? 'Talkgroup $talkgroupId');
     final callId = call['id'] as String?;
+    final systemId = _activeSystemId;
+
+    void openInTimeline() {
+      if (callId == null || systemId == null) return;
+      final selectedTalkgroup = talkgroupId == null
+          ? (_selected.values.isEmpty ? null : _selected.values.first)
+          : _selected[talkgroupId];
+      if (selectedTalkgroup == null) return;
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (context) => ListenerPage(
+          selectedTalkgroups: [selectedTalkgroup],
+          currentSystem: systemId,
+          highlightCallId: callId,
+          highlightStartTime: call['startTime'] as int?,
+        ),
+      ));
+    }
 
     return CallCard(
       call: call,
@@ -699,6 +717,7 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
         if (callId != null) transcribeCall(callId);
       },
       onLongPress: () => showCallActions(call),
+      onTap: callId != null && systemId != null ? openInTimeline : null,
     );
   }
 }

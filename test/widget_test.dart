@@ -3446,6 +3446,36 @@ void main() {
       }, () => api.client);
     });
 
+    testWidgets('tapping a result opens that call in the timeline and back returns',
+        (tester) async {
+      useTallScreen(tester);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final matched = call('a', now - 60, transcript: {'text': 'fire on main'});
+      final api = FakeApi()
+        ..latestCalls = [matched]
+        ..rangePages = [
+          [matched],
+          [],
+        ];
+      await http.runWithClient(() async {
+        await pumpSearch(tester);
+        await chooseDispatch(tester);
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('fire on main'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ListenerPage), findsOneWidget);
+        expect(find.byKey(ValueKey('highlighted-call')), findsOneWidget);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(ListenerPage), findsNothing);
+        expect(find.text('fire on main'), findsOneWidget);
+        await leave(tester);
+      }, () => api.client);
+    });
+
     testWidgets('results play and long-press for the call actions',
         (tester) async {
       useTallScreen(tester);
