@@ -1571,8 +1571,38 @@ void main() {
       }, () => api.client);
     });
 
-    testWidgets('long press renames a favorite and clearing restores names',
-        (tester) async {
+      testWidgets('editing a favorite changes its talkgroups', (tester) async {
+        final api = FakeApi()
+          ..talkgroups = [talkgroup(1, 'Dispatch'), talkgroup(2, 'Fire')];
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([favoriteOf(1)]),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: FavoritesPage()));
+          await tester.longPress(find.text('TG1'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(ValueKey('favorite-tg-1')));
+          await tester.pump();
+          await tester.tap(find.byKey(ValueKey('favorite-tg-2')));
+          await tester.pump();
+          await tester.tap(find.byKey(Key('favorite-name-save')));
+          await tester.pumpAndSettle();
+
+          final state =
+              tester.element(find.byType(Scaffold).first).read<MyAppState>();
+          expect(state.favorites, hasLength(1));
+          expect(
+              (state.favorites.single['talkgroups'] as List)
+                  .map((tg) => tg['id']),
+              [2]);
+          expect(find.text('Fire'), findsOneWidget);
+          expect(find.text('Favorite updated.'), findsOneWidget);
+        }, () => api.client);
+      });
+
+      testWidgets('long press renames a favorite and clearing restores names',
+          (tester) async {
       final api = FakeApi();
       SharedPreferences.setMockInitialValues({
         'favorites': jsonEncode([favoriteOf(1)]),
@@ -1702,28 +1732,69 @@ void main() {
           expect(favoriteIds(api.accountFavorites['aidan']!), [1, 2]);
           await clearMessages(tester);
 
-          // A change made on the web is fetched on sync and asks again.
+          // Once resolved, later changes from another device are adopted
+          // without asking against the old pre-login list again.
           api.accountFavorites['aidan'] = [favoriteOf(3)];
           await state.retryAccountSync();
           await tester.pumpAndSettle();
-          expect(find.text('Resolve favorites'), findsOneWidget);
-          await tester.tap(find.byKey(Key('account-resolve')));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byKey(Key('resolve-phone')));
-          await tester.pumpAndSettle();
-          expect(favoriteIds(state.favorites), [1]);
-          expect(favoriteIds(api.accountFavorites['aidan']!), [1]);
-          await clearMessages(tester);
-
-          api.accountFavorites['aidan'] = [favoriteOf(3)];
-          await state.retryAccountSync();
-          await tester.pumpAndSettle();
-          await tester.tap(find.byKey(Key('account-resolve')));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byKey(Key('resolve-account')));
-          await tester.pumpAndSettle();
+          expect(find.text('Resolve favorites'), findsNothing);
           expect(favoriteIds(state.favorites), [3]);
-          expect(favoriteIds(api.accountFavorites['aidan']!), [3]);
+          await clearMessages(tester);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('resuming picks up a favorite rename from another device',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [
+          favoriteOf(1)..['name'] = 'Web Name'
+        ];
+        final token = api.createSession('aidan');
+        SharedPreferences.setMockInitialValues({
+          'accountToken': token,
+          'accountUsername': 'aidan',
+          'favorites': jsonEncode([favoriteOf(1)..['name'] = 'Phone Name']),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
+          final state = stateOf(tester);
+          expect(state.favorites.single['name'], 'Web Name');
+
+          api.accountFavorites['aidan'] = [
+            favoriteOf(1)..['name'] = 'Renamed On Web'
+          ];
+          await state.refreshAccountFavorites();
+          await tester.pumpAndSettle();
+          expect(state.favorites.single['name'], 'Renamed On Web');
+          expect(find.text('Resolve favorites'), findsNothing);
+          await clearMessages(tester);
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('account names win when groups match on sign-in',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi();
+        api.accounts['aidan'] = 'password123';
+        api.accountFavorites['aidan'] = [
+          favoriteOf(1)..['name'] = 'Web Name'
+        ];
+        SharedPreferences.setMockInitialValues({
+          'favorites': jsonEncode([favoriteOf(1)..['name'] = 'Phone Name']),
+        });
+        await http.runWithClient(() async {
+          await pumpApp(tester, Scaffold(body: SettingsPage()));
+          final state = stateOf(tester);
+          await tester.tap(find.byKey(Key('account-sign-in')));
+          await tester.pumpAndSettle();
+          await submitAccount(tester, 'aidan');
+
+          expect(find.text('Resolve favorites'), findsNothing);
+          expect(state.favorites.single['name'], 'Web Name');
           await clearMessages(tester);
           await leave(tester);
         }, () => api.client);
@@ -3185,6 +3256,38 @@ void main() {
           await tester.pump();
           expect(find.text('Add to Favorites'), findsNothing);
 
+          await leave(tester);
+        }, () => api.client);
+      });
+
+      testWidgets('tapping or choosing Open in Timeline highlights a stream call',
+          (tester) async {
+        useTallScreen(tester);
+        final api = FakeApi()
+          ..latestCalls = [call('a', 20, transcript: {'text': 'older call'}),
+            call('b', 30, transcript: {'text': 'newer call'})];
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.byKey(ValueKey('highlighted-call')), findsNothing);
+
+          await tester.tap(find.text('older call'));
+          await tester.pumpAndSettle();
+          expect(
+              find.descendant(
+                  of: find.byKey(ValueKey('highlighted-call')),
+                  matching: find.text('older call')),
+              findsOneWidget);
+
+          await tester.longPress(find.text('newer call'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key('call-action-open-timeline')));
+          await tester.pumpAndSettle();
+          expect(
+              find.descendant(
+                  of: find.byKey(ValueKey('highlighted-call')),
+                  matching: find.text('newer call')),
+              findsOneWidget);
           await leave(tester);
         }, () => api.client);
       });

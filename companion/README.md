@@ -299,10 +299,10 @@ Use these reference sections for capabilities, settings, and limits.
 The companion provides these features.
 
 - Browse systems and talkgroups, each showing its ID and when it was last heard. Talkgroups with no calls are hidden unless you search, and the **Only transcribed** filter is remembered.
-- Give a favorite a custom name with **Rename**; leaving it blank shows the talkgroup names again.
-- Listen to live calls, search transcripts, play audio, request transcripts, copy call IDs or download audio, and correct transcripts.
+- Click the pencil on a favorite to edit its custom name and talkgroup list; leave the name blank to show its talkgroup names again. Drag the handle to reorder favorites.
+- Listen to live calls, search transcripts, play audio, request transcripts, copy call IDs, open a call in the timeline, or download audio, and correct transcripts.
 - Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts.
-- Search historical calls by system, talkgroup, time range, and keyword. Click a result to open it in the stream highlighted; Back returns to the results.
+- Search historical calls by system, talkgroup, time range, and keyword. Click a result or use **Open in timeline** in its actions to open it in the stream highlighted; Back returns to the results.
 - Set a start page, add hidden systems, and back up settings.
 - Use Web Push notifications in **Settings > Notifications** with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
 - Manage system-level manual radio aliases at `/admin`; both web and mobile call cards show them before OTA aliases.

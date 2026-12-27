@@ -682,6 +682,31 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
     );
   }
 
+  void _openResultInTimeline(Map<String, dynamic> call) {
+    final talkgroupId = call['talkgroup'] as int?;
+    final callId = call['id']?.toString();
+    final systemId = _activeSystemId;
+    if (callId == null || callId.isEmpty || systemId == null) return;
+    final selectedTalkgroup = talkgroupId == null
+        ? (_selected.values.isEmpty ? null : _selected.values.first)
+        : _selected[talkgroupId];
+    if (selectedTalkgroup == null) return;
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (context) => ListenerPage(
+        selectedTalkgroups: [selectedTalkgroup],
+        currentSystem: systemId,
+        highlightCallId: callId,
+        highlightStartTime: call['startTime'] as int?,
+      ),
+    ));
+  }
+
+  @override
+  bool get canOpenInTimeline => true;
+
+  @override
+  void openCallInTimeline(Map<String, dynamic> call) => _openResultInTimeline(call);
+
   Widget _buildResult(Map<String, dynamic> call) {
     final talkgroupId = call['talkgroup'] as int?;
     final talkgroup = talkgroupId == null
@@ -689,22 +714,6 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
         : (_selected[talkgroupId]?['name'] ?? 'Talkgroup $talkgroupId');
     final callId = call['id'] as String?;
     final systemId = _activeSystemId;
-
-    void openInTimeline() {
-      if (callId == null || systemId == null) return;
-      final selectedTalkgroup = talkgroupId == null
-          ? (_selected.values.isEmpty ? null : _selected.values.first)
-          : _selected[talkgroupId];
-      if (selectedTalkgroup == null) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (context) => ListenerPage(
-          selectedTalkgroups: [selectedTalkgroup],
-          currentSystem: systemId,
-          highlightCallId: callId,
-          highlightStartTime: call['startTime'] as int?,
-        ),
-      ));
-    }
 
     return CallCard(
       call: call,
@@ -717,7 +726,9 @@ class _AdvancedSearchState extends State<AdvancedSearch> with CallActionsMixin {
         if (callId != null) transcribeCall(callId);
       },
       onLongPress: () => showCallActions(call),
-      onTap: callId != null && systemId != null ? openInTimeline : null,
+      onTap: callId != null && systemId != null
+          ? () => _openResultInTimeline(call)
+          : null,
     );
   }
 }

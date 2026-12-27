@@ -117,6 +117,13 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
   /// Where downloaded call audio is saved.
   AudioFiles get callAudioFiles;
 
+  /// Whether this page can reveal a call in a timeline.
+  bool get canOpenInTimeline => false;
+
+  /// Reveals [call] in this page's timeline. Pages that offer the action
+  /// override this.
+  void openCallInTimeline(Map<String, dynamic> call) {}
+
   final transcribingCalls = <String>{};
   String? playingCallId;
 
@@ -188,6 +195,16 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (canOpenInTimeline)
+              ListTile(
+                key: Key('call-action-open-timeline'),
+                leading: Icon(Icons.timeline),
+                title: Text('Open in Timeline'),
+                enabled: call['id'] != null &&
+                    call['id'].toString().trim().isNotEmpty,
+                onTap: () => Navigator.of(context)
+                    .pop(() => openCallInTimeline(call)),
+              ),
             ListTile(
               leading: Icon(Icons.tag),
               title: Text('Copy Call ID'),

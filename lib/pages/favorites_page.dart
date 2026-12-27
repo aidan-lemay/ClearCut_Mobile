@@ -1,5 +1,6 @@
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/account_section.dart';
+import 'package:clearcut_mobile/pages/favorite_editor.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:flutter/material.dart';
@@ -32,38 +33,14 @@ class FavoritesPage extends StatelessWidget {
 
   FavoritesPage({this.replacePageOnOpen = false});
 
-  Future<void> _editName(BuildContext context, Map<String, dynamic> favorite,
-      MyAppState appState) async {
-    var draft = favoriteCustomName(favorite) ?? '';
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Rename Favorite'),
-        content: TextFormField(
-          key: Key('favorite-name-input'),
-          initialValue: draft,
-          autofocus: true,
-          maxLength: 200,
-          onChanged: (value) => draft = value,
-          decoration: InputDecoration(
-            labelText: 'Favorite name',
-            helperText: 'Leave blank to show the talkgroup names.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text('Cancel'),
-          ),
-          TextButton(
-            key: Key('favorite-name-save'),
-            onPressed: () => Navigator.of(dialogContext).pop(draft),
-            child: Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (saved != null) appState.renameFavorite(favorite, saved);
+  Future<void> _editFavorite(BuildContext context,
+      Map<String, dynamic> favorite, MyAppState appState) async {
+    final saved = await showFavoriteEditor(context, appState, favorite);
+    if (saved && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text('Favorite updated.')));
+    }
   }
 
   void _open(BuildContext context, Map<String, dynamic> favorite) {
@@ -127,9 +104,19 @@ class FavoritesPage extends StatelessWidget {
                       subtitle: Text(customName == null
                           ? systemName
                           : '$systemName · $talkgroupNames'),
-                      onLongPress: () => _editName(context, favorite, appState),
+                      onLongPress: () =>
+                          _editFavorite(context, favorite, appState),
                       onTap: () => _open(context, favorite),
-                      trailing: IconButton(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Edit favorite',
+                            icon: Icon(Icons.edit),
+                            onPressed: () =>
+                                _editFavorite(context, favorite, appState),
+                          ),
+                          IconButton(
                           tooltip: 'Remove favorite',
                           onPressed: () async {
                             bool? confirmDelete = await showDialog(
@@ -165,6 +152,8 @@ class FavoritesPage extends StatelessWidget {
                             }
                           },
                           icon: Icon(Icons.delete)),
+                        ],
+                      ),
                     );
                   },
                 ),

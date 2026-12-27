@@ -82,6 +82,11 @@ class _ListenerPageState extends State<ListenerPage>
   // call rather than by scrolling.
   bool _revealing = false;
 
+  /// The call currently highlighted and scrolled to. A notification opens
+  /// with one set; "Open in Timeline" and tapping a call change it.
+  String? _focusedCallId;
+  int? _focusedStartTime;
+
   // Set when the user drags the list, which stops the search for the
   // highlighted call: they've taken over.
   bool _userScrolled = false;
@@ -111,7 +116,9 @@ class _ListenerPageState extends State<ListenerPage>
       onReconnected: fetchLatestCalls,
     );
 
-    _revealing = widget.highlightCallId != null;
+    _focusedCallId = widget.highlightCallId;
+    _focusedStartTime = widget.highlightStartTime;
+    _revealing = _focusedCallId != null;
     fetchLatestCalls().then((_) => _revealHighlightedCall());
     _loadAutoPlay();
     _loadControlsCollapsed();
@@ -305,11 +312,33 @@ class _ListenerPageState extends State<ListenerPage>
   }
 
   bool _isHighlighted(Map<String, dynamic> call) {
-    final highlight = widget.highlightCallId;
+    final highlight = _focusedCallId;
     if (highlight == null) return false;
+    final id = call['id']?.toString();
     final replaced = call['replacesCallIds'];
-    return call['id'] == highlight ||
-        (replaced is List && replaced.contains(highlight));
+    return id == highlight ||
+        (replaced is List &&
+            replaced.any((replacement) => replacement.toString() == highlight));
+  }
+
+  /// Highlights [call] and brings it into view in the current stream.
+  Future<void> _focusCall(Map<String, dynamic> call) async {
+    final id = call['id']?.toString().trim();
+    if (id == null || id.isEmpty) return;
+    setState(() {
+      _focusedCallId = id;
+      _focusedStartTime = call['startTime'] as int?;
+      _userScrolled = false;
+    });
+    await _scrollToHighlightedCall();
+  }
+
+  @override
+  bool get canOpenInTimeline => true;
+
+  @override
+  void openCallInTimeline(Map<String, dynamic> call) {
+    _focusCall(call);
   }
 
   /// Loads older calls until the highlighted one is in the list, then
@@ -318,7 +347,7 @@ class _ListenerPageState extends State<ListenerPage>
   Future<void> _revealHighlightedCall() async {
     if (!_revealing) return;
     try {
-      final startTime = widget.highlightStartTime;
+      final startTime = _focusedStartTime;
       var pages = 0;
       while (mounted && !_userScrolled && !callData.any(_isHighlighted)) {
         if (callData.isEmpty) return; // Nothing loaded, or the load failed.
@@ -430,6 +459,7 @@ class _ListenerPageState extends State<ListenerPage>
       onTranscribe: () {
         if (callId != null) transcribeCall(callId);
       },
+      onTap: () => _focusCall(call),
       onLongPress: () => showCallActions(call),
     );
     // Found by the scroll to the call a notification was about.

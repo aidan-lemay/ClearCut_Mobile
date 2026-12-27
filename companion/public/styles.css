@@ -307,6 +307,14 @@ input:disabled { background: var(--page); color: var(--dim); }
 .account-main p { color: var(--dim); font-size: .875rem; }
 .account-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .fav-row { display: flex; align-items: center; gap: .45rem; padding: .55rem .75rem; }
+.fav-row.dragging { opacity: .55; background: var(--button); }
+.fav-drag {
+  flex: 0 0 auto; min-height: 0; padding: .2rem .3rem; border: 0;
+  background: none; color: var(--dim); cursor: grab; touch-action: none;
+  font-size: 1rem; line-height: 1;
+}
+.fav-drag:active { cursor: grabbing; }
+body.fav-dragging { user-select: none; }
 .fav-open {
   flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
   gap: 0; padding: 0; border: 0; background: none; color: var(--ink);
