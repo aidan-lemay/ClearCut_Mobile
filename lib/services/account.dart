@@ -70,6 +70,14 @@ List<Map<String, dynamic>> normalizeAccountFavorites(dynamic value) {
         (favorite['talkgroups'] as List).length > _maxTalkgroups) {
       throw AccountException('Your account favorites are damaged.');
     }
+    var customName = '';
+    if (favorite['name'] != null) {
+      if (favorite['name'] is! String) {
+        throw AccountException('Your account favorites are damaged.');
+      }
+      customName = (favorite['name'] as String).trim();
+      if (customName.length > 200) customName = customName.substring(0, 200);
+    }
     final ids = <int>{};
     final talkgroups = <Map<String, dynamic>>[];
     for (final tg in favorite['talkgroups'] as List) {
@@ -88,7 +96,11 @@ List<Map<String, dynamic>> normalizeAccountFavorites(dynamic value) {
     }
     final systemId = favorite['systemId'] as String;
     if (!seen.add(favoriteKey(systemId, talkgroups))) continue;
-    favorites.add({'systemId': systemId, 'talkgroups': talkgroups});
+    favorites.add({
+      'systemId': systemId,
+      if (customName.isNotEmpty) 'name': customName,
+      'talkgroups': talkgroups,
+    });
   }
   return favorites;
 }

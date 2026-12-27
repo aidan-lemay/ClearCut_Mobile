@@ -1,6 +1,8 @@
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/account_section.dart';
+import 'package:clearcut_mobile/pages/favorite_editor.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -31,6 +33,16 @@ class FavoritesPage extends StatelessWidget {
 
   FavoritesPage({this.replacePageOnOpen = false});
 
+  Future<void> _editFavorite(BuildContext context,
+      Map<String, dynamic> favorite, MyAppState appState) async {
+    final saved = await showFavoriteEditor(context, appState, favorite);
+    if (saved && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text('Favorite updated.')));
+    }
+  }
+
   void _open(BuildContext context, Map<String, dynamic> favorite) {
     final route = MaterialPageRoute(
       builder: (context) => ListenerPage(
@@ -56,7 +68,10 @@ class FavoritesPage extends StatelessWidget {
 
     return Column(
       children: [
-        if (appState.accountSignedIn) AccountSection(card: true),
+        if (appState.accountSignedIn &&
+            appState.accountConflict != null &&
+            !appState.favoritesConflictCardIgnored)
+          AccountSection(card: true),
         Expanded(
           child: appState.favorites.isEmpty
               ? Center(
@@ -70,11 +85,13 @@ class FavoritesPage extends StatelessWidget {
                       appState.moveFavorite, // Works on older Flutter too
                   itemBuilder: (context, index) {
                     final favorite = appState.favorites[index];
-                    final talkgroupNames = favorite['talkgroups']
-                        .map((tg) => tg['name'])
-                        .join(', ');
+                    final customName = favoriteCustomName(favorite);
+                    final talkgroupNames = favoriteTalkgroupNames(favorite);
                     final talkgroupIds =
                         favorite['talkgroups'].map((tg) => tg['id']);
+                    final systemName =
+                        systemNames[favorite['systemId']] ??
+                            favorite['systemId'];
 
                     return ListTile(
                       key: ValueKey(
@@ -83,12 +100,23 @@ class FavoritesPage extends StatelessWidget {
                         index: index,
                         child: Icon(Icons.drag_handle),
                       ),
-                      title: Text(talkgroupNames),
-                      subtitle: Text(
-                          systemNames[favorite['systemId']] ??
-                              favorite['systemId']),
+                      title: Text(favoriteDisplayName(favorite)),
+                      subtitle: Text(customName == null
+                          ? systemName
+                          : '$systemName · $talkgroupNames'),
+                      onLongPress: () =>
+                          _editFavorite(context, favorite, appState),
                       onTap: () => _open(context, favorite),
-                      trailing: IconButton(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Edit favorite',
+                            icon: Icon(Icons.edit),
+                            onPressed: () =>
+                                _editFavorite(context, favorite, appState),
+                          ),
+                          IconButton(
                           tooltip: 'Remove favorite',
                           onPressed: () async {
                             bool? confirmDelete = await showDialog(
@@ -124,6 +152,8 @@ class FavoritesPage extends StatelessWidget {
                             }
                           },
                           icon: Icon(Icons.delete)),
+                        ],
+                      ),
                     );
                   },
                 ),

@@ -14,10 +14,10 @@ function favoriteKey(systemId, talkgroups) {
 }
 
 /**
- * Checks and normalizes a favorites list. Only the fields the web app needs
- * are kept (`systemId` and each talkgroup's `id`/`name`), which also matches
- * what the mobile app's import accepts.
- */
+  * Checks and normalizes a favorites list. Only the fields the web app needs
+  * are kept (`systemId`, optional custom `name`, and each talkgroup's
+  * `id`/`name`), which also matches what the mobile app's import accepts.
+  */
 function normalizeFavorites(value) {
   if (!Array.isArray(value)) {
     throw new FavoritesError('Favorites must be a list.');
@@ -60,10 +60,22 @@ function normalizeFavorites(value) {
     if (talkgroups.length === 0) {
       throw new FavoritesError('One of the favorites is damaged.');
     }
+    let name = null;
+    if (favorite.name !== undefined && favorite.name !== null) {
+      if (typeof favorite.name !== 'string') {
+        throw new FavoritesError('One of the favorites is damaged.');
+      }
+      const trimmed = favorite.name.trim().slice(0, MAX_NAME);
+      if (trimmed) name = trimmed;
+    }
     const key = favoriteKey(favorite.systemId, talkgroups);
     if (seen.has(key)) continue;
     seen.add(key);
-    favorites.push({ systemId: favorite.systemId, talkgroups });
+    favorites.push({
+      systemId: favorite.systemId,
+      ...(name ? { name } : {}),
+      talkgroups,
+    });
   }
   return favorites;
 }

@@ -91,6 +91,9 @@
   function copyFavorites(list) {
     return list.map((favorite) => ({
       systemId: favorite.systemId,
+      ...(favoriteCustomName(favorite)
+        ? { name: favoriteCustomName(favorite) }
+        : {}),
       talkgroups: favorite.talkgroups.map((tg) => ({ id: tg.id, name: tg.name })),
     }));
   }
@@ -137,10 +140,21 @@
       if (talkgroups.length === 0) {
         throw new Error('One of the favorites in that file is damaged.');
       }
+      let favoriteName = '';
+      if (favorite.name !== undefined && favorite.name !== null) {
+        if (typeof favorite.name !== 'string') {
+          throw new Error('One of the favorites in that file is damaged.');
+        }
+        favoriteName = favorite.name.trim().slice(0, 200);
+      }
       const key = favoriteKey({ systemId: favorite.systemId, talkgroups });
       if (seen.has(key)) continue;
       seen.add(key);
-      favorites.push({ systemId: favorite.systemId, talkgroups });
+      favorites.push({
+        systemId: favorite.systemId,
+        ...(favoriteName ? { name: favoriteName } : {}),
+        talkgroups,
+      });
     }
     return favorites;
   }
@@ -233,10 +247,25 @@
     return `${favorite.systemId}:${ids.join(',')}`;
   }
 
+  function favoriteTalkgroupNames(favorite) {
+    return favorite.talkgroups.map((tg) => tg.name).join(', ');
+  }
+
+  function favoriteCustomName(favorite) {
+    return typeof favorite?.name === 'string' ? favorite.name.trim() : '';
+  }
+
+  function favoriteDisplayName(favorite) {
+    return favoriteCustomName(favorite) || favoriteTalkgroupNames(favorite);
+  }
+
   function sameFavorites(a, b) {
     return (
       a.length === b.length &&
-      a.every((favorite, index) => favoriteKey(favorite) === favoriteKey(b[index]))
+      a.every(
+        (favorite, index) =>
+          favoriteKey(favorite) === favoriteKey(b[index]),
+      )
     );
   }
 
@@ -644,7 +673,15 @@
 
   function callCardHtml(
     call,
-    { talkgroupName, playing, transcribing, aliases = {}, systemId = '' },
+    {
+      talkgroupName,
+      playing,
+      transcribing,
+      aliases = {},
+      systemId = '',
+      clickable = false,
+      highlighted = false,
+    },
   ) {
     const id = esc(String(call.id));
     const transcript = transcriptOf(call);
@@ -663,7 +700,7 @@
     const talkgroupHtml = talkgroupHref
       ? `<a class="call-tg" href="${esc(talkgroupHref)}">${talkgroupLabel}</a>`
       : `<div class="call-tg">${talkgroupLabel}</div>`;
-    return `<article class="call-card" data-call-id="${id}">
+    return `<article class="call-card${clickable ? ' clickable' : ''}${highlighted ? ' highlighted' : ''}" data-call-id="${id}">
       ${talkgroupHtml}
       ${sources.map((label) => `<div class="call-source">${esc(label)}</div>`).join('')}
       ${transcript ? `<div class="transcript">${esc(transcript)}</div>` : ''}
@@ -682,11 +719,10 @@
     </article>`;
   }
 
-  async function copyAudioLink(file) {
-    const text = directAudioUrl(file);
+  async function copyText(text, successMessage, errorMessage) {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Audio link copied.');
+      toast(successMessage);
     } catch {
       const helper = document.createElement('textarea');
       helper.className = 'clipboard-helper';
@@ -695,12 +731,26 @@
       helper.select();
       try {
         document.execCommand('copy');
-        toast('Audio link copied.');
+        toast(successMessage);
       } catch {
-        toast("Couldn't copy the link.", 'error');
+        toast(errorMessage, 'error');
       }
       helper.remove();
     }
+  }
+
+  async function copyAudioLink(file) {
+    await copyText(
+      directAudioUrl(file),
+      'Audio link copied.',
+      "Couldn't copy the link.",
+    );
+  }
+
+  async function copyCallId(call) {
+    const id = call.id == null ? '' : String(call.id).trim();
+    if (!id) return;
+    await copyText(id, 'Call ID copied.', "Couldn't copy the call ID.");
   }
 
   async function downloadCallAudio(call) {
@@ -723,11 +773,14 @@
     }
   }
 
-  function showCallActions(call, systemId) {
+  function showCallActions(call, systemId, onOpenInTimeline = null) {
     const file = call.audioFile;
     const body = document.createElement('div');
     body.className = 'action-list';
+    const hasId = call.id != null && String(call.id).trim() !== '';
     body.innerHTML = `
+      ${onOpenInTimeline ? `<button type="button" class="action-item" data-act="open-timeline" ${hasId ? '' : 'disabled'}>Open in timeline</button>` : ''}
+      <button type="button" class="action-item" data-act="copy-id" ${hasId ? '' : 'disabled'}>Copy call ID</button>
       <button type="button" class="action-item" data-act="copy" ${file ? '' : 'disabled'}>Copy audio link</button>
       <button type="button" class="action-item" data-act="download" ${file ? '' : 'disabled'}>Download audio</button>
       <button type="button" class="action-item" data-act="correct">Correct transcript</button>`;
@@ -740,7 +793,13 @@
       const button = event.target.closest('[data-act]');
       if (!button || button.disabled) return;
       const action = button.dataset.act;
-      if (action === 'copy') {
+      if (action === 'open-timeline') {
+        modal.close();
+        onOpenInTimeline?.(call);
+      } else if (action === 'copy-id') {
+        modal.close();
+        await copyCallId(call);
+      } else if (action === 'copy') {
         modal.close();
         await copyAudioLink(file);
       } else if (action === 'download') {
@@ -1017,6 +1076,25 @@
     return state.user ? state.favoritesAccount : state.favoritesLocal;
   }
 
+  function favoritesDiffer() {
+    return Boolean(state.user) &&
+      !sameFavorites(state.favoritesLocal, state.favoritesAccount);
+  }
+
+  function favoritesConflictIgnored() {
+    return storage.get('favoritesConflictIgnored', false) === true;
+  }
+
+  function copyBrowserFavoritesToAccount() {
+    const added = mergeFavorites(copyFavorites(state.favoritesLocal), false);
+    render();
+    toast(
+      added > 0
+        ? `Copied ${added} favorite${added === 1 ? '' : 's'} to your account.`
+        : 'Those favorites were already in your account.',
+    );
+  }
+
   function isFavorite(systemId, talkgroups) {
     const key = favoriteKey({ systemId, talkgroups });
     return favorites().some((favorite) => favoriteKey(favorite) === key);
@@ -1048,27 +1126,28 @@
     persistFavorites();
   }
 
-  function moveFavorite(from, to) {
-    const list = favorites();
-    if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
-      return;
-    }
-    const [item] = list.splice(from, 1);
-    list.splice(to, 0, item);
-    persistFavorites();
-  }
-
   function mergeFavorites(incoming, replace) {
     const list = favorites();
     if (replace) list.length = 0;
     let added = 0;
     for (const favorite of incoming) {
-      if (!list.some((item) => favoriteKey(item) === favoriteKey(favorite))) {
+      const existing = list.find(
+        (item) => favoriteKey(item) === favoriteKey(favorite),
+      );
+      if (!existing) {
         list.push({
           systemId: favorite.systemId,
+          ...(favoriteCustomName(favorite)
+            ? { name: favoriteCustomName(favorite) }
+            : {}),
           talkgroups: favorite.talkgroups.map((tg) => ({ ...tg })),
         });
         added++;
+      } else if (
+        !favoriteCustomName(existing) &&
+        favoriteCustomName(favorite)
+      ) {
+        existing.name = favoriteCustomName(favorite);
       }
     }
     persistFavorites();
@@ -1082,6 +1161,7 @@
     clearTimeout(accountSaveTimer);
     const snapshot = copyFavorites(state.favoritesAccount);
     accountSaveTimer = setTimeout(async () => {
+      accountSaveTimer = null;
       if (!state.user) return;
       try {
         await api('/api/favorites', {
@@ -1100,6 +1180,23 @@
   async function loadAccountFavorites() {
     const data = await api('/api/favorites');
     state.favoritesAccount = normalizeFavorites(data?.favorites || []);
+  }
+
+  /// Picks up favorite renames or edits made on another device while this tab
+  /// was hidden, without overwriting pending local saves.
+  async function refreshAccountFavoritesFromServer() {
+    if (!state.user || accountSaveTimer) return;
+    const before = JSON.stringify(copyFavorites(state.favoritesAccount));
+    try {
+      await loadAccountFavorites();
+    } catch {
+      return;
+    }
+    const after = JSON.stringify(copyFavorites(state.favoritesAccount));
+    if (before !== after) {
+      render();
+      toast('Favorites updated from your account.');
+    }
   }
 
   async function refreshMe() {
@@ -1305,10 +1402,23 @@
       openAuth('login');
       return;
     }
+    const differ = favoritesDiffer();
+    const localCount = state.favoritesLocal.length;
+    const accountCount = state.favoritesAccount.length;
     const body = document.createElement('div');
     body.innerHTML = `<p>Signed in as <strong>@${esc(state.user.username)}</strong>.</p>
-      <p class="small muted">Your favorites and notification rules are saved to this account.</p>`;
-    showModal({
+      <p class="small muted">Your favorites and notification rules are saved to this account.</p>
+      ${
+        differ
+          ? `<p><strong>Browser and account favorites are different.</strong>
+              This browser has ${localCount} favorite${localCount === 1 ? '' : 's'}
+              and @${esc(state.user.username)} has ${accountCount} favorite${accountCount === 1 ? '' : 's'}.</p>
+             <div class="buttons">
+               <button type="button" data-copy-local>Copy Browser Favorites to Account</button>
+             </div>`
+          : ''
+      }`;
+    const modal = showModal({
       title: 'Account',
       body,
       actions: [
@@ -1322,6 +1432,12 @@
           },
         },
       ],
+    });
+    body.addEventListener('click', (event) => {
+      if (event.target.closest('[data-copy-local]')) {
+        modal.close();
+        copyBrowserFavoritesToAccount();
+      }
     });
   }
 
@@ -2106,7 +2222,17 @@
         .map((value) => Number(value))
         .filter((value) => Number.isInteger(value));
       if (SYSTEM_ID.test(systemId) && tgIds.length > 0) {
-        return { name: 'listen', systemId, tgIds };
+        const callId = query.get('call') || '';
+        const rawStart = Number(query.get('ts'));
+        const highlightStartTime =
+          Number.isFinite(rawStart) && rawStart > 0 ? rawStart : null;
+        return {
+          name: 'listen',
+          systemId,
+          tgIds,
+          highlightCallId: callId || null,
+          highlightStartTime,
+        };
       }
       return { name: 'systems' };
     }
@@ -2150,6 +2276,7 @@
   }
 
   let activeToken = null;
+  let searchReturn = null;
 
   function startToken() {
     if (activeToken) {
@@ -2190,6 +2317,12 @@
     setMenu(false);
     const token = startToken();
     const route = parseRoute();
+    if (
+      route.name !== 'search' &&
+      !(route.name === 'listen' && route.highlightCallId)
+    ) {
+      searchReturn = null;
+    }
     updateNav(route);
     // A fresh element per view drops every listener the last view attached.
     // Views attach click handlers to their root and lists; reusing one element
@@ -2217,7 +2350,16 @@
         show(viewTalkgroups(root, route.systemId, token));
         break;
       case 'listen':
-        show(viewListener(root, route.systemId, route.tgIds, token));
+        show(
+          viewListener(
+            root,
+            route.systemId,
+            route.tgIds,
+            token,
+            route.highlightCallId,
+            route.highlightStartTime,
+          ),
+        );
         break;
       case 'favorites':
         show(viewFavorites(root, token));
@@ -2443,7 +2585,14 @@
 
   // --------------------------------------------------------------- Listener
 
-  async function viewListener(root, systemId, tgIds, token) {
+  async function viewListener(
+    root,
+    systemId,
+    tgIds,
+    token,
+    highlightCallId = null,
+    highlightStartTime = null,
+  ) {
     let talkgroups = [];
     if (talkgroupCache.has(systemId)) {
       const all = talkgroupCache.get(systemId);
@@ -2471,33 +2620,56 @@
     if (token.cancelled) return;
 
     const selectedNames = talkgroups.map((tg) => tg.name).join(', ');
+    const controlsCollapsed =
+      storage.get('listenerControlsCollapsed', false) === true;
     root.innerHTML = `<section class="page">
       <div class="page-head">
         <a class="back" href="#/system/${encodeURIComponent(systemId)}">← ${esc(systemName(systemId))}</a>
-        <h1>Stream</h1>
-        <p class="selected-tgs">Selected talkgroups: ${esc(selectedNames)}</p>
-      </div>
-      <div class="toolbar">
-        <div class="search-field">
-          <input type="search" id="call-search" placeholder="Search calls by transcript" aria-label="Search calls">
+        <div class="listener-head-row">
+          <button type="button" class="header-toggle" id="listener-toggle"
+            aria-expanded="${controlsCollapsed ? 'false' : 'true'}"
+            title="${controlsCollapsed ? 'Show stream controls' : 'Hide stream controls'}">
+            <h1>Stream <span class="chev" aria-hidden="true">${controlsCollapsed ? '▸' : '▾'}</span></h1>
+          </button>
+          <button type="button" id="add-favorite">Add to Favorites</button>
         </div>
-        <label class="toggle">
-          <input type="checkbox" id="auto-play" ${state.autoPlay ? 'checked' : ''}>
-          Auto-play new calls
-        </label>
-        <button type="button" id="add-favorite">Add to Favorites</button>
+      </div>
+      <div id="listener-controls" class="${controlsCollapsed ? 'hidden' : ''}">
+        <p class="selected-tgs">Selected talkgroups: ${esc(selectedNames)}</p>
+        <div class="toolbar">
+          <div class="search-field">
+            <input type="search" id="call-search" placeholder="Search calls by transcript" aria-label="Search calls">
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="auto-play" ${state.autoPlay ? 'checked' : ''}>
+            Auto-play new calls
+          </label>
+        </div>
       </div>
       <div class="status-line" id="listener-status"></div>
       <div class="list" id="call-list"></div>
       <div id="call-footer"></div>
     </section>`;
 
+    const toggleButton = $('#listener-toggle', root);
+    const controls = $('#listener-controls', root);
     const searchInput = $('#call-search', root);
     const list = $('#call-list', root);
     const footer = $('#call-footer', root);
     const status = $('#listener-status', root);
     const favoriteButton = $('#add-favorite', root);
     const autoPlayInput = $('#auto-play', root);
+
+    toggleButton.addEventListener('click', () => {
+      const collapsed = !controls.classList.contains('hidden');
+      controls.classList.toggle('hidden', collapsed);
+      toggleButton.setAttribute('aria-expanded', String(!collapsed));
+      toggleButton.title = collapsed
+        ? 'Show stream controls'
+        : 'Hide stream controls';
+      $('.chev', toggleButton).textContent = collapsed ? '▸' : '▾';
+      storage.set('listenerControlsCollapsed', collapsed);
+    });
 
     let calls = [];
     let systemAliases = aliasCache.get(systemId) || {};
@@ -2509,6 +2681,45 @@
     let search = '';
     let pagesLeft = 12;
     const transcribing = new Set();
+    let focusedCallId = highlightCallId;
+    let focusedStartTime = highlightStartTime;
+    let revealing = Boolean(focusedCallId);
+
+    function isHighlightedCall(call) {
+      if (!call || !focusedCallId) return false;
+      if (String(call.id) === String(focusedCallId)) return true;
+      return (
+        Array.isArray(call.replacesCallIds) &&
+        call.replacesCallIds.some((id) => String(id) === String(focusedCallId))
+      );
+    }
+
+    function scrollToFocusedCall() {
+      requestAnimationFrame(() => {
+        const target = calls.find(isHighlightedCall);
+        if (!target) return;
+        const card = list.querySelector(
+          `[data-call-id="${CSS.escape(String(target.id))}"]`,
+        );
+        card?.scrollIntoView({ block: 'center' });
+      });
+    }
+
+    function focusCall(call) {
+      if (!call || call.id == null || String(call.id).trim() === '') return;
+      focusedCallId = String(call.id);
+      focusedStartTime = Number.isFinite(call.startTime)
+        ? call.startTime
+        : null;
+      if (!calls.some(isHighlightedCall)) return;
+      // Leave any transcript search so the call appears with the rest of the
+      // stream for context.
+      search = '';
+      searchInput.value = '';
+      pagesLeft = 12;
+      drawCalls();
+      scrollToFocusedCall();
+    }
 
     function talkgroupName(id) {
       const tg = talkgroups.find((item) => Number(item.id) === Number(id));
@@ -2584,6 +2795,7 @@
               transcribing: transcribing.has(String(call.id)),
               aliases: systemAliases,
               systemId,
+              highlighted: isHighlightedCall(call),
             }),
           )
           .join('');
@@ -2677,6 +2889,7 @@
     function maybeLoadMore() {
       if (
         token.cancelled ||
+        revealing ||
         initialLoading ||
         loadingMore ||
         !hasMore ||
@@ -2699,7 +2912,9 @@
     searchInput.addEventListener('input', () => {
       search = searchInput.value.trim();
       pagesLeft = 12;
-      drawCalls();
+      // Like mobile, searching keeps paging back through older calls while
+      // the list is too short, until it finds matches or hits the page limit.
+      drawAll();
     });
 
     list.addEventListener('click', async (event) => {
@@ -2720,7 +2935,7 @@
         playCall(call);
         drawCalls();
       } else if (action.dataset.callAction === 'menu') {
-        showCallActions(call, systemId);
+        showCallActions(call, systemId, (target) => focusCall(target));
       } else if (action.dataset.callAction === 'transcribe') {
         await transcribeCall(call, systemId, {
           transcribing,
@@ -2761,6 +2976,47 @@
     });
 
     await fetchLatest();
+    if (token.cancelled) return;
+
+    async function revealHighlightedCall() {
+      if (!focusedCallId) return;
+      try {
+        let pages = 0;
+        while (
+          !token.cancelled &&
+          !calls.some(isHighlightedCall) &&
+          hasMore &&
+          !loadMoreFailed &&
+          pages < 20
+        ) {
+          const oldest = calls.length
+            ? calls[calls.length - 1].startTime
+            : null;
+          if (
+            focusedStartTime != null &&
+            oldest != null &&
+            oldest < focusedStartTime
+          ) {
+            break;
+          }
+          pages++;
+          const before = calls.length;
+          await fetchMore();
+          if (calls.length === before) break;
+        }
+        if (token.cancelled) return;
+        if (!calls.some(isHighlightedCall)) {
+          toast("Couldn't find that call.");
+          return;
+        }
+        drawCalls();
+        scrollToFocusedCall();
+      } finally {
+        revealing = false;
+      }
+    }
+
+    if (focusedCallId) await revealHighlightedCall();
     if (token.cancelled) return;
 
     const streamUrl =
@@ -2920,13 +3176,19 @@
     const toolbar = $('#fav-toolbar', root);
     const list = $('#fav-list', root);
     function drawAccount() {
-      if (state.user) {
+      if (
+        state.user &&
+        favoritesDiffer() &&
+        !favoritesConflictIgnored()
+      ) {
         account.innerHTML = `<div class="account-card">
           <div class="account-main">
             <h2>@${esc(state.user.username)}</h2>
+            <p class="small muted">Browser favorites and account favorites are different.</p>
           </div>
           <div class="account-actions">
-            <button type="button" data-logout>Sign out</button>
+            <button type="button" data-account-resolve>Resolve</button>
+            <button type="button" data-ignore-fav-conflict>Ignore</button>
           </div>
         </div>`;
       } else {
@@ -2939,9 +3201,6 @@
       toolbar.innerHTML = `
         <button type="button" data-export ${listNow.length === 0 ? 'disabled' : ''}>Export Favorites</button>
         <button type="button" data-import>Import Favorites</button>
-        ${state.user && state.favoritesLocal.length > 0
-          ? '<button type="button" data-copy-local>Copy Browser Favorites to Account</button>'
-          : ''}
         <span class="spacer"></span>
         <span class="muted small">${listNow.length} favorite${listNow.length === 1 ? '' : 's'}</span>`;
     }
@@ -2958,20 +3217,164 @@
       }
       list.innerHTML = `<div class="list">${listNow
         .map((favorite, index) => {
-          const names = favorite.talkgroups.map((tg) => tg.name).join(', ');
+          const custom = favoriteCustomName(favorite);
+          const names = favoriteDisplayName(favorite);
+          const system = systemName(favorite.systemId);
+          const subtitle = custom
+            ? `${system} · ${favoriteTalkgroupNames(favorite)}`
+            : system;
           return `<div class="fav-row" data-fav-index="${index}">
+            <button type="button" class="fav-drag" data-drag="${index}" aria-label="Drag to reorder" title="Drag to reorder">⋮⋮</button>
             <button type="button" class="fav-open" data-open-fav="${index}">
               <span class="fav-title">${esc(names)}</span>
-              <span class="fav-sub">${esc(systemName(favorite.systemId))}</span>
+              <span class="fav-sub">${esc(subtitle)}</span>
             </button>
             <div class="fav-controls">
-              <button type="button" class="small-button" data-up="${index}" aria-label="Move up" ${index === 0 ? 'disabled' : ''}>Up</button>
-              <button type="button" class="small-button" data-down="${index}" aria-label="Move down" ${index === listNow.length - 1 ? 'disabled' : ''}>Down</button>
+              <button type="button" class="small-button" data-rename="${index}" aria-label="Edit favorite" title="Edit favorite">✎</button>
               <button type="button" class="small-button danger" data-del="${index}" aria-label="Remove favorite">Remove</button>
             </div>
           </div>`;
         })
         .join('')}</div>`;
+    }
+
+    function editFavorite(index) {
+      const favorite = favorites()[index];
+      if (!favorite) return;
+      const systemId = favorite.systemId;
+      const selected = new Map();
+      for (const tg of favorite.talkgroups) {
+        const id = Number(tg.id);
+        selected.set(id, { id, name: tg.name || `Talkgroup ${id}` });
+      }
+      let talkgroups = [];
+      let filter = '';
+
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <label class="field">Favorite name
+          <input id="favorite-name-input" maxlength="200" autocomplete="off"
+            value="${esc(favoriteCustomName(favorite))}"
+            placeholder="${esc(favoriteTalkgroupNames(favorite))}">
+        </label>
+        <p class="small muted">Leave blank to show the talkgroup names.</p>
+        <div class="field">Talkgroups (<span id="favorite-tg-count">${selected.size}</span> chosen)
+          <input type="search" id="favorite-tg-filter" class="mt-8" placeholder="Search talkgroups">
+          <div class="check-list mt-8" id="favorite-tg-list"></div>
+        </div>
+        <p class="form-error" id="favorite-error" role="alert"></p>`;
+      const nameInput = $('#favorite-name-input', wrap);
+      const filterInput = $('#favorite-tg-filter', wrap);
+      const tgList = $('#favorite-tg-list', wrap);
+      const tgCount = $('#favorite-tg-count', wrap);
+      const error = $('#favorite-error', wrap);
+
+      function availableTalkgroups() {
+        const known = new Set(talkgroups.map((tg) => Number(tg.id)));
+        return [
+          ...talkgroups,
+          ...[...selected.values()].filter((tg) => !known.has(tg.id)),
+        ];
+      }
+
+      function drawTalkgroups() {
+        const query = filter.trim().toLowerCase();
+        const available = availableTalkgroups().filter(
+          (tg) =>
+            !query ||
+            String(tg.name || '').toLowerCase().includes(query) ||
+            String(tg.description || '').toLowerCase().includes(query) ||
+            String(tg.id).includes(query),
+        );
+        tgList.innerHTML = available.length
+          ? available
+              .map((tg) => {
+                const id = Number(tg.id);
+                return `<label class="check-row">
+                  <input type="checkbox" data-favorite-tg="${id}" ${selected.has(id) ? 'checked' : ''}>
+                  <span class="check-main">
+                    <span class="check-name">${esc(tg.name || `Talkgroup ${id}`)}</span>
+                    <span class="check-desc">ID ${id}${tg.description ? ` · ${esc(String(tg.description).trim())}` : ''}</span>
+                  </span>
+                </label>`;
+              })
+              .join('')
+          : '<p class="muted small">No talkgroups match that search.</p>';
+        tgCount.textContent = String(selected.size);
+      }
+
+      async function loadTalkgroups() {
+        tgList.innerHTML = '<div class="spinner" role="status" aria-label="Loading talkgroups"></div>';
+        try {
+          talkgroups = (await getTalkgroups(systemId)).map((tg) => ({
+            ...tg,
+            id: Number(tg.id),
+          }));
+        } catch (loadError) {
+          talkgroups = [];
+          error.textContent = loadError.message || "Couldn't load talkgroups.";
+        }
+        drawTalkgroups();
+      }
+
+      filterInput.addEventListener('input', () => {
+        filter = filterInput.value;
+        drawTalkgroups();
+      });
+      tgList.addEventListener('change', (event) => {
+        const box = event.target.closest('[data-favorite-tg]');
+        if (!box) return;
+        const id = Number(box.dataset.favoriteTg);
+        const tg = availableTalkgroups().find((item) => Number(item.id) === id);
+        if (box.checked && tg) {
+          selected.set(id, { id, name: tg.name || `Talkgroup ${id}` });
+        } else {
+          selected.delete(id);
+        }
+        error.textContent = '';
+        tgCount.textContent = String(selected.size);
+      });
+
+      showModal({
+        title: 'Edit Favorite',
+        body: wrap,
+        wide: true,
+        actions: [
+          { label: 'Cancel', onClick: (close) => close() },
+          {
+            label: 'Save',
+            kind: 'primary',
+            onClick: (close) => {
+              if (selected.size === 0) {
+                error.textContent = 'Choose at least one talkgroup.';
+                return;
+              }
+              const nextTalkgroups = [...selected.values()].map((tg) => ({
+                id: tg.id,
+                name: tg.name,
+              }));
+              const key = favoriteKey({ systemId, talkgroups: nextTalkgroups });
+              const duplicate = favorites().some(
+                (other, otherIndex) =>
+                  otherIndex !== index && favoriteKey(other) === key,
+              );
+              if (duplicate) {
+                error.textContent = 'A favorite with those talkgroups already exists.';
+                return;
+              }
+              const name = nameInput.value.trim().slice(0, 200);
+              if (name) favorite.name = name;
+              else delete favorite.name;
+              favorite.talkgroups = nextTalkgroups;
+              persistFavorites();
+              close();
+              draw();
+              toast('Favorite updated.');
+            },
+          },
+        ],
+      });
+      loadTalkgroups();
     }
 
     function draw() {
@@ -2986,10 +3389,6 @@
         openAuth(auth.dataset.auth);
         return;
       }
-      if (event.target.closest('[data-logout]')) {
-        await logout();
-        return;
-      }
       if (event.target.closest('[data-export]')) {
         exportFavorites();
         return;
@@ -2998,14 +3397,14 @@
         await importFavoritesFile();
         return;
       }
-      if (event.target.closest('[data-copy-local]')) {
-        const added = mergeFavorites(copyFavorites(state.favoritesLocal), false);
-        draw();
-        toast(
-          added > 0
-            ? `Copied ${added} favorite${added === 1 ? '' : 's'} to your account.`
-            : 'Those favorites were already in your account.',
-        );
+      if (event.target.closest('[data-account-resolve]')) {
+        openAccountModal();
+        return;
+      }
+      if (event.target.closest('[data-ignore-fav-conflict]')) {
+        storage.set('favoritesConflictIgnored', true);
+        drawAccount();
+        toast('Favorites differences will stay in Settings > Account.');
         return;
       }
       const open = event.target.closest('[data-open-fav]');
@@ -3016,32 +3415,77 @@
         }
         return;
       }
+      const rename = event.target.closest('[data-rename]');
+      if (rename) {
+        editFavorite(Number(rename.dataset.rename));
+        return;
+      }
       const remove = event.target.closest('[data-del]');
       if (remove) {
         const index = Number(remove.dataset.del);
         const favorite = favorites()[index];
         if (!favorite) return;
-        const names = favorite.talkgroups.map((tg) => tg.name).join(', ');
+        const names = favoriteDisplayName(favorite);
         if (await confirmDialog('Remove favorite?', `Remove “${names}” from your favorites?`, { confirmLabel: 'Remove', danger: true })) {
           removeFavoriteAt(index);
           draw();
         }
         return;
       }
-      const up = event.target.closest('[data-up]');
-      if (up) {
-        const index = Number(up.dataset.up);
-        moveFavorite(index, index - 1);
-        draw();
-        return;
-      }
-      const down = event.target.closest('[data-down]');
-      if (down) {
-        const index = Number(down.dataset.down);
-        moveFavorite(index, index + 1);
-        draw();
-      }
     });
+
+    function onDragStart(event) {
+      const handle = event.target.closest('[data-drag]');
+      if (!handle) return;
+      const row = handle.closest('.fav-row');
+      const container = list.querySelector('.list');
+      if (!row || !container) return;
+      event.preventDefault();
+      const startY = event.clientY;
+      let dragging = false;
+      const onMove = (moveEvent) => {
+        if (!dragging && Math.abs(moveEvent.clientY - startY) < 6) return;
+        if (!dragging) {
+          dragging = true;
+          row.classList.add('dragging');
+          document.body.classList.add('fav-dragging');
+        }
+        const target = document
+          .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          ?.closest('.fav-row');
+        if (!target || target === row || target.parentElement !== container) {
+          return;
+        }
+        const rect = target.getBoundingClientRect();
+        if (moveEvent.clientY < rect.top + rect.height / 2) {
+          container.insertBefore(row, target);
+        } else {
+          container.insertBefore(row, target.nextSibling);
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        row.classList.remove('dragging');
+        document.body.classList.remove('fav-dragging');
+        if (!dragging) return;
+        const current = favorites();
+        const order = [...container.querySelectorAll('.fav-row')].map((item) =>
+          Number(item.dataset.favIndex),
+        );
+        const next = order.map((itemIndex) => current[itemIndex]).filter(Boolean);
+        if (next.length !== current.length) return;
+        current.length = 0;
+        current.push(...next);
+        persistFavorites();
+        draw();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    }
+    list.addEventListener('pointerdown', onDragStart);
 
     token.add(() => root.replaceChildren());
     draw();
@@ -3064,7 +3508,7 @@
     favorites().forEach((favorite, index) => {
       options.push({
         value: `talkgroups:${index}`,
-        label: `Talkgroups: ${favorite.talkgroups.map((tg) => tg.name).join(', ')}`,
+        label: `Talkgroups: ${favoriteDisplayName(favorite)}`,
         description: systemName(favorite.systemId),
       });
     });
@@ -3426,8 +3870,15 @@
 
     function drawAccount() {
       if (state.user) {
-        account.innerHTML = `<span class="small">Signed in as <strong>@${esc(state.user.username)}</strong>.</span>
-          <button type="button" data-account-open>Account</button>`;
+        account.innerHTML = `<div class="stack">
+          <span class="small">Signed in as <strong>@${esc(state.user.username)}</strong>.</span>
+          ${
+            favoritesDiffer()
+              ? '<span class="small">Browser and account favorites are different. Open Account to copy browser favorites.</span>'
+              : ''
+          }
+          <div><button type="button" data-account-open>Account</button></div>
+        </div>`;
       } else {
         account.innerHTML = `<button type="button" class="primary" data-auth="login">Sign in</button>
           <button type="button" data-auth="register">Create account</button>`;
@@ -3988,7 +4439,7 @@
           (favorite, index) =>
             `<option value="${index}">${esc(
               systemName(favorite.systemId),
-            )}: ${esc(favorite.talkgroups.map((tg) => tg.name).join(', '))}</option>`,
+            )}: ${esc(favoriteDisplayName(favorite))}</option>`,
         )
         .join('');
     if (accountFavorites.length === 0) {
@@ -4362,7 +4813,7 @@
       <div class="section stack">
         <h2>Links</h2>
         <div class="info-links">
-          <a class="button" href="https://github.com/aidan-lemay/ClearCut_Mobile/releases" target="_blank" rel="noreferrer">Clearcut Mobile app</a>
+          <a class="button" href="https://play.google.com/store/apps/details?id=com.aidanlemay.clearcut_mobile" target="_blank" rel="noreferrer">Clearcut Mobile app</a>
           <a class="button" href="https://github.com/aidan-lemay/ClearCut_Mobile" target="_blank" rel="noreferrer">Project on GitHub</a>
           <a class="button" href="https://aidanlemay.com" target="_blank" rel="noreferrer">Aidan LeMay's website</a>
           <a class="button" href="mailto:clearcutfeedback@aidanlemay.com?subject=Clearcut%20Web%20Companion%20Feedback">Email feedback</a>
@@ -4409,6 +4860,30 @@
     let tgFilter = '';
     let request = 0;
     const transcribing = new Set();
+    const savedSearch = searchReturn;
+    searchReturn = null;
+    let restoreScrollY = 0;
+    if (savedSearch) {
+      systemId = savedSearch.systemId || systemId;
+      selected = new Set(savedSearch.selected || []);
+      selectedNames = new Map(savedSearch.selectedNames || []);
+      keyword = savedSearch.keyword || '';
+      start = savedSearch.start || '';
+      end = savedSearch.end || '';
+      results = (savedSearch.results || []).slice();
+      reached = Boolean(savedSearch.reached);
+      rangeStart = savedSearch.rangeStart ?? null;
+      nextBefore = savedSearch.nextBefore ?? null;
+      activeSystemId = savedSearch.activeSystemId ?? null;
+      activeTalkgroups = savedSearch.activeTalkgroups || '';
+      activeAliases = { ...(savedSearch.activeAliases || {}) };
+      activeKeyword = savedSearch.activeKeyword || '';
+      progress = savedSearch.progress || '';
+      error = savedSearch.error || '';
+      sortOrder = savedSearch.sortOrder || 'newest';
+      tgFilter = savedSearch.tgFilter || '';
+      restoreScrollY = savedSearch.scrollY || 0;
+    }
 
     root.innerHTML = `<section class="page">
       <div class="page-head">
@@ -4430,7 +4905,7 @@
                 .map(
                   (favorite, index) =>
                     `<option value="${index}">${esc(
-                      favorite.talkgroups.map((tg) => tg.name).join(', '),
+                      favoriteDisplayName(favorite),
                     )} — ${esc(systemName(favorite.systemId))}</option>`,
                 )
                 .join('')}</select>
@@ -4482,6 +4957,12 @@
     const resultsEl = $('#search-results', root);
     const footer = $('#search-footer', root);
     const runButton = $('#search-run', root);
+
+    systemSelect.value = systemId;
+    startInput.value = start;
+    endInput.value = end;
+    keywordInput.value = keyword;
+    tgFilterInput.value = tgFilter;
 
     if (!systemId) {
       resultsEl.innerHTML = `<div class="empty"><p>No systems loaded. Add one in Settings.</p></div>`;
@@ -4627,6 +5108,7 @@
               transcribing: transcribing.has(String(call.id)),
               aliases: activeAliases,
               systemId,
+              clickable: true,
             }),
           )
           .join('');
@@ -4886,31 +5368,88 @@
 
     runButton.addEventListener('click', runSearch);
 
+    function openSearchCallInTimeline(call) {
+      if (!call) return;
+      const targetSystem = activeSystemId || systemId;
+      const tgId = Number(call.talkgroup);
+      const tgParam =
+        Number.isInteger(tgId) && tgId > 0
+          ? String(tgId)
+          : activeTalkgroups || String(selected.values().next().value ?? '');
+      if (!SYSTEM_ID.test(targetSystem || '') || !tgParam) return;
+      rememberSearchForReturn();
+      const params = new URLSearchParams({
+        system: targetSystem,
+        tg: tgParam,
+      });
+      if (call.id != null) params.set('call', String(call.id));
+      if (call.startTime != null) params.set('ts', String(call.startTime));
+      go(`#/listen?${params.toString()}`);
+    }
+
+    function rememberSearchForReturn() {
+      searchReturn = {
+        systemId,
+        selected: [...selected],
+        selectedNames: [...selectedNames],
+        keyword,
+        start,
+        end,
+        results: results.slice(),
+        reached,
+        rangeStart,
+        nextBefore,
+        activeSystemId,
+        activeTalkgroups,
+        activeAliases: { ...activeAliases },
+        activeKeyword,
+        progress,
+        error,
+        sortOrder,
+        tgFilter,
+        scrollY: window.scrollY,
+      };
+    }
+
     resultsEl.addEventListener('click', async (event) => {
       if (event.target.closest('#search-retry')) {
         runSearch();
         return;
       }
       const action = event.target.closest('[data-call-action]');
-      if (!action) return;
-      const card = action.closest('[data-call-id]');
+      if (action) {
+        const card = action.closest('[data-call-id]');
+        if (!card) return;
+        const call = results.find(
+          (item) => String(item.id) === card.dataset.callId,
+        );
+        if (!call) return;
+        if (action.dataset.callAction === 'play') {
+          playCall(call);
+          draw();
+        } else if (action.dataset.callAction === 'menu') {
+          showCallActions(
+            call,
+            activeSystemId || systemId,
+            (target) => openSearchCallInTimeline(target),
+          );
+        } else if (action.dataset.callAction === 'transcribe') {
+          await transcribeCall(call, activeSystemId || systemId, {
+            transcribing,
+            rerender: draw,
+            reload: runSearch,
+          });
+        }
+        return;
+      }
+      if (event.target.closest('button, a')) return;
+      const card = event.target.closest('[data-call-id]');
       if (!card) return;
       const call = results.find(
         (item) => String(item.id) === card.dataset.callId,
       );
       if (!call) return;
-      if (action.dataset.callAction === 'play') {
-        playCall(call);
-        draw();
-      } else if (action.dataset.callAction === 'menu') {
-        showCallActions(call, activeSystemId || systemId);
-      } else if (action.dataset.callAction === 'transcribe') {
-        await transcribeCall(call, activeSystemId || systemId, {
-          transcribing,
-          rerender: draw,
-          reload: runSearch,
-        });
-      }
+      openSearchCallInTimeline(call);
     });
 
     footer.addEventListener('click', (event) => {
@@ -4919,6 +5458,9 @@
 
     await loadTalkgroups();
     draw();
+    if (restoreScrollY > 0) {
+      requestAnimationFrame(() => window.scrollTo(0, restoreScrollY));
+    }
   }
 
   // ---------------------------------------------------------------- Startup
@@ -4963,6 +5505,11 @@
     });
     $('#nav').addEventListener('click', () => setMenu(false));
     window.addEventListener('hashchange', render);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshAccountFavoritesFromServer();
+      }
+    });
     await Promise.all([refreshMe(), ensureSystems()]);
     renderAccountButton();
     const changed = applyStartPage();

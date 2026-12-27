@@ -1,0 +1,6 @@
+<en-US>
+• Tap the Stream header to collapse controls for more room.
+• Rename favorites and edit their talkgroups from the favorite editor.
+• Copy a call ID, open a call in the timeline, and leave stream searches for context.
+• Favorite names and edits now sync reliably with Clearcut Web.
+</en-US>

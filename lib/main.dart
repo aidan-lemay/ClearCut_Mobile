@@ -2,6 +2,7 @@ import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
 import 'package:clearcut_mobile/services/account.dart';
 import 'package:clearcut_mobile/services/api.dart';
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/apns_push.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
@@ -150,6 +151,10 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   static const _accountTokenKey = 'accountToken';
   static const _accountUsernameKey = 'accountUsername';
   static const _accountFavoritesKey = 'accountFavorites';
+  static const _favoritesConflictIgnoredKey =
+      'favoritesConflictCardIgnored';
+  static const _accountConflictResolvedKey =
+      'accountConflictResolved';
 
   dynamic current;
   List<dynamic>? apiData;
@@ -184,6 +189,14 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   String? accountUsername;
   AccountConflict? accountConflict;
   String? accountSyncError;
+
+  /// Whether the user hid the differing-favorites card on the Favorites page.
+  bool favoritesConflictCardIgnored = false;
+
+  /// Whether the phone/account favorites difference has already been resolved
+  /// for this signed-in session. Later syncs adopt the account's copy so the
+  /// old pre-login phone list doesn't keep asking.
+  bool _accountConflictResolved = false;
   late final Future<void> favoritesLoaded;
   Future<void> _accountSaveChain = Future.value();
   bool _disposed = false;
@@ -213,6 +226,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     notifications.load();
     _retryCorrections();
     _restoreAccount();
+    _loadFavoritesConflictCardIgnored();
     AppThemeColor.load().then((loaded) {
       themeColor = loaded;
       notifyListeners();
@@ -234,7 +248,31 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _retryCorrections();
+    if (state == AppLifecycleState.resumed) {
+      _retryCorrections();
+      refreshAccountFavorites();
+    }
+  }
+
+  /// Picks up favorite changes made on another device, such as a web rename,
+  /// without treating them as a sign-in conflict.
+  Future<void> refreshAccountFavorites() async {
+    final token = _accountToken;
+    if (token == null || accountConflict != null) return;
+    await _accountSaveChain;
+    if (_accountToken != token || _disposed) return;
+    try {
+      final account = await AccountClient.getFavorites(token);
+      if (_accountToken != token || _disposed) return;
+      if (jsonEncode(_copyFavorites(_favoritesAccount)) !=
+          jsonEncode(_copyFavorites(account))) {
+        _favoritesAccount = account;
+        await _saveAccountFavorites();
+        _notify();
+      }
+    } catch (_) {
+      // Keep the cached account favorites while offline.
+    }
   }
 
   Future<void> setThemeColor(AppThemeColor color) async {
@@ -242,6 +280,33 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     themeColor = color;
     notifyListeners();
     await color.save();
+  }
+
+  Future<void> _loadFavoritesConflictCardIgnored() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ignored = prefs.getBool(_favoritesConflictIgnoredKey) ?? false;
+      if (!_disposed && ignored != favoritesConflictCardIgnored) {
+        favoritesConflictCardIgnored = ignored;
+        _notify();
+      }
+    } catch (error) {
+      print('Error loading favorites conflict setting: $error');
+    }
+  }
+
+  /// Hides the differing-favorites card on the Favorites page for good. The
+  /// conflict stays visible in Settings > Account until resolved.
+  Future<void> ignoreFavoritesConflictCard() async {
+    if (favoritesConflictCardIgnored) return;
+    favoritesConflictCardIgnored = true;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_favoritesConflictIgnoredKey, true);
+    } catch (error) {
+      print('Error saving favorites conflict setting: $error');
+    }
   }
 
   /// The page the app opens on. [startPageLoaded] completes once it's been
@@ -279,11 +344,13 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     _favoritesAccount = [];
     accountConflict = null;
     accountSyncError = null;
+    _accountConflictResolved = false;
     _notify();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_accountTokenKey, auth.token);
       await prefs.setString(_accountUsernameKey, auth.user.username);
+      await prefs.remove(_accountConflictResolvedKey);
     } catch (error) {
       print('Error saving account session: $error');
     }
@@ -302,6 +369,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     accountUsername = null;
     accountConflict = null;
     accountSyncError = null;
+    _accountConflictResolved = false;
     _favoritesAccount = [];
     _notify();
     try {
@@ -309,6 +377,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       await prefs.remove(_accountTokenKey);
       await prefs.remove(_accountUsernameKey);
       await prefs.remove(_accountFavoritesKey);
+      await prefs.remove(_accountConflictResolvedKey);
       if (keepAccountFavorites) {
         await prefs.setString('favorites', jsonEncode(_favoritesLocal));
       }
@@ -351,13 +420,17 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
         accountUsername = null;
         _favoritesAccount = [];
         accountConflict = null;
+        _accountConflictResolved = false;
         await prefs.remove(_accountTokenKey);
         await prefs.remove(_accountUsernameKey);
         await prefs.remove(_accountFavoritesKey);
+        await prefs.remove(_accountConflictResolvedKey);
         _notify();
         return;
       }
       accountUsername = user.username;
+      _accountConflictResolved =
+          prefs.getBool(_accountConflictResolvedKey) ?? false;
       await prefs.setString(_accountUsernameKey, user.username);
       _notify();
       await _syncAccount();
@@ -401,19 +474,22 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     _favoritesAccount = account;
     await _saveAccountFavorites();
     accountSyncError = null;
-    if (_sameFavorites(local, account)) {
+    if (_accountConflictResolved || _sameFavorites(local, account)) {
       accountConflict = null;
+      if (!_accountConflictResolved) await _setAccountConflictResolved(true);
       _notify();
       return;
     }
     if (local.isEmpty) {
       accountConflict = null;
+      await _setAccountConflictResolved(true);
       _notify();
       return;
     }
     if (account.isEmpty) {
       _favoritesAccount = local;
       accountConflict = null;
+      await _setAccountConflictResolved(true);
       await _saveAccountFavorites();
       _notify();
       await _pushAccountFavorites(token, local);
@@ -421,6 +497,20 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     accountConflict = AccountConflict(account);
     _notify();
+  }
+
+  Future<void> _setAccountConflictResolved(bool resolved) async {
+    _accountConflictResolved = resolved;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (resolved) {
+        await prefs.setBool(_accountConflictResolvedKey, true);
+      } else {
+        await prefs.remove(_accountConflictResolvedKey);
+      }
+    } catch (_) {
+      // The in-memory flag still applies this session.
+    }
   }
 
   Future<void> resolveAccountConflict(AccountFavoritesChoice choice) async {
@@ -441,6 +531,7 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
     favorites = next;
     accountConflict = null;
     accountSyncError = null;
+    await _setAccountConflictResolved(true);
     await saveFavorites();
     _notify();
     if (choice != AccountFavoritesChoice.useAccount) {
@@ -454,6 +545,8 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       for (final favorite in source)
         {
           'systemId': favorite['systemId'],
+          if (favoriteCustomName(favorite) != null)
+            'name': favoriteCustomName(favorite),
           'talkgroups': [
             for (final tg in favorite['talkgroups'] as List)
               {
@@ -485,11 +578,20 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       List<Map<String, dynamic>> local,
       List<Map<String, dynamic>> account) {
     final merged = <Map<String, dynamic>>[];
-    final seen = <String>{};
+    final indexByKey = <String, int>{};
     for (final favorite in [...local, ...account]) {
       final key = favoriteKey(
           favorite['systemId'] as String, favorite['talkgroups'] as List);
-      if (seen.add(key)) merged.add(favorite);
+      final existing = indexByKey[key];
+      if (existing == null) {
+        indexByKey[key] = merged.length;
+        merged.add(favorite);
+      } else if (favoriteCustomName(favorite) != null) {
+        // The account list comes second, so its rename wins on a duplicate.
+        final updated = Map<String, dynamic>.from(merged[existing]);
+        updated['name'] = favoriteCustomName(favorite);
+        merged[existing] = updated;
+      }
     }
     return merged;
   }
@@ -696,6 +798,57 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   bool isFavorite(String systemId, List<dynamic> talkgroups) {
     return favorites
         .any((favorite) => _isSameFavorite(favorite, systemId, talkgroups));
+  }
+
+  /// Gives a favorite a custom name, or clears it so the talkgroup names show.
+  void renameFavorite(Map<String, dynamic> favorite, String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      favorite.remove('name');
+    } else {
+      favorite['name'] =
+          trimmed.length > 200 ? trimmed.substring(0, 200) : trimmed;
+    }
+    saveFavorites();
+    _saveFavoritesToAccount();
+    notifyListeners();
+  }
+
+  /// Changes a favorite's custom name and talkgroup list. Returns false if
+  /// the resulting group matches another favorite.
+  bool updateFavorite(
+    Map<String, dynamic> favorite, {
+    required String name,
+    required List<dynamic> talkgroups,
+  }) {
+    if (talkgroups.isEmpty) return false;
+    final systemId = favorite['systemId'] as String;
+    final duplicates = favorites.any((other) =>
+        !identical(other, favorite) &&
+        _isSameFavorite(other, systemId, talkgroups));
+    if (duplicates) return false;
+    final cleaned = [
+      for (final tg in talkgroups)
+        {
+          'id': tg['id'],
+          'name': tg['name'] is String &&
+                  (tg['name'] as String).trim().isNotEmpty
+              ? (tg['name'] as String).trim()
+              : 'Talkgroup ${tg['id']}',
+        }
+    ];
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      favorite.remove('name');
+    } else {
+      favorite['name'] =
+          trimmed.length > 200 ? trimmed.substring(0, 200) : trimmed;
+    }
+    favorite['talkgroups'] = cleaned;
+    saveFavorites();
+    _saveFavoritesToAccount();
+    notifyListeners();
+    return true;
   }
 
   void addFavorite(String systemId, List<dynamic> talkgroups) {

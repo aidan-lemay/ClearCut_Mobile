@@ -69,11 +69,20 @@ class AccountSection extends StatelessWidget {
                             showResolveFavoritesDialog(context, appState),
                         child: Text('Resolve favorites'),
                       ),
-                    TextButton(
-                      key: Key('account-sign-out'),
-                      onPressed: () => _signOut(context),
-                      child: Text('Sign out'),
-                    ),
+                    if (card && conflict != null)
+                      TextButton(
+                        key: Key('account-ignore'),
+                        onPressed: () => context
+                            .read<MyAppState>()
+                            .ignoreFavoritesConflictCard(),
+                        child: Text('Ignore'),
+                      ),
+                    if (!card)
+                      TextButton(
+                        key: Key('account-sign-out'),
+                        onPressed: () => _signOut(context),
+                        child: Text('Sign out'),
+                      ),
                   ]
                 : [
                     FilledButton(

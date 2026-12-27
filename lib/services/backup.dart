@@ -88,6 +88,12 @@ List<Map<String, dynamic>> parseFavoritesBackup(String text) {
         (favorite['talkgroups'] as List).isEmpty) {
       throw damaged;
     }
+    var customName = '';
+    if (favorite['name'] != null) {
+      if (favorite['name'] is! String) throw damaged;
+      customName = (favorite['name'] as String).trim();
+      if (customName.length > 200) customName = customName.substring(0, 200);
+    }
     final talkgroups = <Map<String, dynamic>>[];
     for (final tg in favorite['talkgroups']) {
       if (tg is! Map || tg['id'] is! int) throw damaged;
@@ -96,7 +102,11 @@ List<Map<String, dynamic>> parseFavoritesBackup(String text) {
         if (tg['name'] is! String) 'name': 'Talkgroup ${tg['id']}',
       });
     }
-    favorites.add({'systemId': favorite['systemId'], 'talkgroups': talkgroups});
+    favorites.add({
+      'systemId': favorite['systemId'],
+      if (customName.isNotEmpty) 'name': customName,
+      'talkgroups': talkgroups,
+    });
   }
   return favorites;
 }

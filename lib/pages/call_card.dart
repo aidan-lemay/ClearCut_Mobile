@@ -20,6 +20,7 @@ class CallCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onTranscribe;
   final VoidCallback onLongPress;
+  final VoidCallback? onTap;
 
   const CallCard({
     super.key,
@@ -32,6 +33,7 @@ class CallCard extends StatelessWidget {
     required this.onPlay,
     required this.onTranscribe,
     required this.onLongPress,
+    this.onTap,
   });
 
   @override
@@ -60,6 +62,7 @@ class CallCard extends StatelessWidget {
       child: Semantics(
         onLongPressHint: 'show call actions',
         child: ListTile(
+          onTap: onTap,
           onLongPress: onLongPress,
           title: Text(
             talkgroupName,
@@ -113,6 +116,13 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
 
   /// Where downloaded call audio is saved.
   AudioFiles get callAudioFiles;
+
+  /// Whether this page can reveal a call in a timeline.
+  bool get canOpenInTimeline => false;
+
+  /// Reveals [call] in this page's timeline. Pages that offer the action
+  /// override this.
+  void openCallInTimeline(Map<String, dynamic> call) {}
 
   final transcribingCalls = <String>{};
   String? playingCallId;
@@ -185,6 +195,23 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (canOpenInTimeline)
+              ListTile(
+                key: Key('call-action-open-timeline'),
+                leading: Icon(Icons.timeline),
+                title: Text('Open in Timeline'),
+                enabled: call['id'] != null &&
+                    call['id'].toString().trim().isNotEmpty,
+                onTap: () => Navigator.of(context)
+                    .pop(() => openCallInTimeline(call)),
+              ),
+            ListTile(
+              leading: Icon(Icons.tag),
+              title: Text('Copy Call ID'),
+              enabled: call['id'] != null &&
+                  call['id'].toString().trim().isNotEmpty,
+              onTap: () => Navigator.of(context).pop(() => _copyCallId(call)),
+            ),
             ListTile(
               leading: Icon(Icons.link),
               title: Text('Copy Audio Link'),
@@ -212,6 +239,13 @@ mixin CallActionsMixin<T extends StatefulWidget> on State<T> {
     );
     // Run once the sheet has closed, so messages and dialogs show over the page.
     if (mounted) action?.call();
+  }
+
+  Future<void> _copyCallId(Map<String, dynamic> call) async {
+    final id = call['id']?.toString().trim() ?? '';
+    if (id.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: id));
+    showMessage('Call ID copied.');
   }
 
   Future<void> _copyAudioLink(Map<String, dynamic> call) async {

@@ -56,11 +56,15 @@ class _ListenerPageState extends State<ListenerPage>
   /// Whether calls arriving on the live stream play as they come in.
   bool autoPlay = false;
 
+  /// Whether the selected talkgroups, search, and auto-play controls are hidden.
+  bool _controlsCollapsed = false;
+
   // Set once the user changes the switch, so a slow preference read can't
   // overwrite their choice.
   bool _autoPlayTouched = false;
 
   static const _autoPlayKey = 'autoPlayNewCalls';
+  static const _controlsCollapsedKey = 'listenerControlsCollapsed';
 
   // The API has no search, so searching means paging back through history and
   // filtering here. This caps how many pages a search fetches by itself.
@@ -77,6 +81,11 @@ class _ListenerPageState extends State<ListenerPage>
   // While true, older calls are loaded by the search for the highlighted
   // call rather than by scrolling.
   bool _revealing = false;
+
+  /// The call currently highlighted and scrolled to. A notification opens
+  /// with one set; "Open in Timeline" and tapping a call change it.
+  String? _focusedCallId;
+  int? _focusedStartTime;
 
   // Set when the user drags the list, which stops the search for the
   // highlighted call: they've taken over.
@@ -107,9 +116,12 @@ class _ListenerPageState extends State<ListenerPage>
       onReconnected: fetchLatestCalls,
     );
 
-    _revealing = widget.highlightCallId != null;
+    _focusedCallId = widget.highlightCallId;
+    _focusedStartTime = widget.highlightStartTime;
+    _revealing = _focusedCallId != null;
     fetchLatestCalls().then((_) => _revealHighlightedCall());
     _loadAutoPlay();
+    _loadControlsCollapsed();
     _loadAliases();
     _sseService.start();
   }
@@ -145,6 +157,28 @@ class _ListenerPageState extends State<ListenerPage>
       await prefs.setBool(_autoPlayKey, value);
     } catch (error) {
       print('Error saving auto-play setting: $error');
+    }
+  }
+
+  Future<void> _loadControlsCollapsed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getBool(_controlsCollapsedKey) ?? false;
+      if (mounted && stored != _controlsCollapsed) {
+        setState(() => _controlsCollapsed = stored);
+      }
+    } catch (error) {
+      print('Error loading listener controls setting: $error');
+    }
+  }
+
+  Future<void> _setControlsCollapsed(bool value) async {
+    setState(() => _controlsCollapsed = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_controlsCollapsedKey, value);
+    } catch (error) {
+      print('Error saving listener controls setting: $error');
     }
   }
 
@@ -278,11 +312,38 @@ class _ListenerPageState extends State<ListenerPage>
   }
 
   bool _isHighlighted(Map<String, dynamic> call) {
-    final highlight = widget.highlightCallId;
+    final highlight = _focusedCallId;
     if (highlight == null) return false;
+    final id = call['id']?.toString();
     final replaced = call['replacesCallIds'];
-    return call['id'] == highlight ||
-        (replaced is List && replaced.contains(highlight));
+    return id == highlight ||
+        (replaced is List &&
+            replaced.any((replacement) => replacement.toString() == highlight));
+  }
+
+  /// Highlights [call] and brings it into view in the current stream.
+  Future<void> _focusCall(Map<String, dynamic> call) async {
+    final id = call['id']?.toString().trim();
+    if (id == null || id.isEmpty) return;
+    if (transcriptQuery.isNotEmpty) _searchController.clear();
+    setState(() {
+      // Leave any transcript search so the call is shown with the rest of
+      // the stream for context.
+      transcriptQuery = '';
+      _searchPagesLeft = _searchPageLimit;
+      _focusedCallId = id;
+      _focusedStartTime = call['startTime'] as int?;
+      _userScrolled = false;
+    });
+    await _scrollToHighlightedCall();
+  }
+
+  @override
+  bool get canOpenInTimeline => true;
+
+  @override
+  void openCallInTimeline(Map<String, dynamic> call) {
+    _focusCall(call);
   }
 
   /// Loads older calls until the highlighted one is in the list, then
@@ -291,7 +352,7 @@ class _ListenerPageState extends State<ListenerPage>
   Future<void> _revealHighlightedCall() async {
     if (!_revealing) return;
     try {
-      final startTime = widget.highlightStartTime;
+      final startTime = _focusedStartTime;
       var pages = 0;
       while (mounted && !_userScrolled && !callData.any(_isHighlighted)) {
         if (callData.isEmpty) return; // Nothing loaded, or the load failed.
@@ -316,6 +377,7 @@ class _ListenerPageState extends State<ListenerPage>
   /// into view.
   Future<void> _scrollToHighlightedCall() async {
     await WidgetsBinding.instance.endOfFrame;
+    var restarted = false;
     for (var step = 0; step < 500 && mounted && !_userScrolled; step++) {
       final card = _highlightKey.currentContext;
       if (card != null) {
@@ -330,7 +392,15 @@ class _ListenerPageState extends State<ListenerPage>
       }
       if (!_scrollController.hasClients) return;
       final position = _scrollController.position;
-      if (position.pixels >= position.maxScrollExtent) return;
+      if (position.pixels >= position.maxScrollExtent) {
+        if (!restarted && position.pixels > 0) {
+          restarted = true;
+          _scrollController.jumpTo(0);
+          await WidgetsBinding.instance.endOfFrame;
+          continue;
+        }
+        return;
+      }
       _scrollController.jumpTo(math.min(
           position.pixels + position.viewportDimension,
           position.maxScrollExtent));
@@ -403,6 +473,7 @@ class _ListenerPageState extends State<ListenerPage>
       onTranscribe: () {
         if (callId != null) transcribeCall(callId);
       },
+      onTap: () => _focusCall(call),
       onLongPress: () => showCallActions(call),
     );
     // Found by the scroll to the call a notification was about.
@@ -530,7 +601,25 @@ class _ListenerPageState extends State<ListenerPage>
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(showFavorites ? "Favorites" : "Stream"),
+        title: showFavorites
+            ? Text("Favorites")
+            : InkWell(
+                key: Key('listener-header-toggle'),
+                onTap: () => _setControlsCollapsed(!_controlsCollapsed),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text("Stream"),
+                    SizedBox(width: 4),
+                    Icon(
+                      _controlsCollapsed
+                          ? Icons.expand_more
+                          : Icons.expand_less,
+                      size: 20,
+                    ),
+                  ],
+                ),
+              ),
         actions: [
           FavoritesToggleButton(
             isShowingFavorites: showFavorites,
@@ -550,32 +639,35 @@ class _ListenerPageState extends State<ListenerPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 8),
-                  TextField(
-                    decoration: InputDecoration(
-                      labelText: 'Search Calls',
-                      hintText: 'Enter keyword',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.search),
+                  if (!_controlsCollapsed) ...[
+                    Text(
+                      "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
+                      style:
+                          TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                     ),
-                    controller: _searchController,
-                    onChanged: (value) {
-                      setState(() {
-                        transcriptQuery = value;
-                        _searchPagesLeft = _searchPageLimit;
-                      });
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Auto-play new calls as they arrive'),
-                    value: autoPlay,
-                    onChanged: _setAutoPlay,
-                  ),
+                    SizedBox(height: 8),
+                    TextField(
+                      decoration: InputDecoration(
+                        labelText: 'Search Calls',
+                        hintText: 'Enter keyword',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      controller: _searchController,
+                      onChanged: (value) {
+                        setState(() {
+                          transcriptQuery = value;
+                          _searchPagesLeft = _searchPageLimit;
+                        });
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('Auto-play new calls as they arrive'),
+                      value: autoPlay,
+                      onChanged: _setAutoPlay,
+                    ),
+                  ],
                   Expanded(child: _buildCallList()),
                   if (!isFavorite)
                     Center(

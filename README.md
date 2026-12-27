@@ -186,7 +186,7 @@ Use the app to listen to systems, save favorites, and move your setup between ph
 
 #### Installing
 
-Install the app from an APK file; it is not on the Play Store.
+Install the app from [Google Play](https://play.google.com/store/apps/details?id=com.aidanlemay.clearcut_mobile), or from an APK file.
 
 1. Copy the APK to your phone.
 2. Open the APK file.
@@ -202,11 +202,14 @@ Use these controls to find systems, play calls, and manage favorites.
 - **Systems** lists the radio systems on Clearcut. Pick one to see its talkgroups.
 - **Talkgroups** shows each talkgroup's ID and hides talkgroups with no calls. Searching by name, description, or ID includes talkgroups with no calls. **Show only transcribed talkgroups** hides those without transcripts and remembers its last setting. Tap a talkgroup to listen to it, or tick several and select **Listen to Selected**.
 - **Stream** shows calls as they happen, newest first, and loads older calls as you scroll. Tap play on a call to hear it. **Auto-play new calls** plays each call as it arrives. **Search Calls** searches the transcripts and looks back through older calls if needed. Calls without a transcript have **Transcribe Call**, which asks Clearcut to transcribe that call.
+- **Advanced Search** finds historical calls. Tap a result to open that call in its stream, highlighted; Back returns to the results.
 - **Long press a call** for more actions:
+  - **Open in Timeline** highlights and scrolls to the call in the current stream, or opens it in its stream from Advanced Search.
+  - **Copy Call ID** copies the call's ID.
   - **Copy Audio Link** copies a link to the call's audio for a message or browser.
   - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.
   - **Correct Transcript** lets you fix a transcript's mistakes or write one for a call without a transcript. Corrections go to Clearcut Mobile's server to make transcripts more accurate. They include a random ID for this app install and your IP address, which stop spam. No account or access key is needed. If you are offline, the app keeps the correction and sends it later.
-- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Drag the handles to reorder them, or delete them with the bin icon. Without an account, favorites stay on the phone.
+- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Long-press a favorite or tap its pencil to edit its custom name and talkgroup list; leave the name blank to show the talkgroup names again. Drag the handles to reorder them, or delete them with the bin icon. Without an account, favorites stay on the phone.
 - **Settings > Start Page** picks where the app opens. Choose the Systems list, your Favorites, one system's talkgroups, or straight into listening to a favorite or chosen talkgroups. Back from the start page goes to Systems. Opening the app from a notification still goes to that notification's call.
 
 #### Hidden systems
@@ -217,9 +220,9 @@ Open **Settings > Hidden Systems** and enter the system's ID. The system then ap
 
 #### Accounts and syncing favorites
 
-Sign in under **Settings > Account** to sync favorites with your Clearcut Web account. Use the same username and password as the web companion, or create an account there. The Favorites page shows your account and sign-out controls only while signed in.
+Sign in under **Settings > Account** to sync favorites with your Clearcut Web account. Use the same username and password as the web companion, or create an account there. The Favorites page shows account and sign-out controls under **Settings > Account**; the Favorites page only shows a prompt when the phone and account favorites differ.
 
-When you sign in or open the app with a saved session, the app compares phone and account favorites. If both are not empty and differ, choose **Use account**, **Use this phone**, or **Merge both**. While signed in, changes and imported favorites sync to the account.
+When you sign in or open the app with a saved session, the app compares phone and account favorites. If both are not empty and differ, choose **Use account**, **Use this phone**, or **Merge both**. Once resolved, later launches and resumes adopt account changes such as favorite names from the web without asking against the old pre-login phone list again. While signed in, changes and imported favorites sync to the account.
 
 When you sign out and the phone and account favorites differ, choose **Keep account favorites** to copy them to the phone, **Use phone favorites** to return to the phone favorites from before you signed in, or **Cancel** to stay signed in. If they match, sign-out does not ask.
 
