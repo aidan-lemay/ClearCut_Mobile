@@ -301,7 +301,7 @@ The companion provides these features.
 - Browse systems and talkgroups, each showing its ID and when it was last heard. Talkgroups with no calls are hidden unless you search, and the **Only transcribed** filter is remembered.
 - Click the pencil on a favorite to edit its custom name and talkgroup list; leave the name blank to show its talkgroup names again. Drag the handle to reorder favorites.
 - Listen to live calls, search transcripts, play audio, request transcripts, copy call IDs, open a call in the timeline, or download audio, and correct transcripts.
-- Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts.
+- Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts. Open the **Account** dialog to copy favorites either way between the browser and account.
 - Search historical calls by system, talkgroup, time range, and keyword. Click a result or use **Open in timeline** in its actions to open it in the stream highlighted; Back returns to the results.
 - Set a start page, add hidden systems, and back up settings.
 - Use Web Push notifications in **Settings > Notifications** with account-wide rules. One device receives at a time, and enabling on another device switches delivery. Rules can be limited to radio IDs or aliases, and keywords can use regular expressions.
@@ -334,7 +334,7 @@ The companion has these operational limits.
 - Web Push cannot use per-rule custom sounds, Android channels, or Do Not Disturb overrides.
 - There is no self-service password reset. An administrator resets passwords with `node admin.js passwd`.
 - Transcript corrections are queued in the browser when the relay is unreachable, then retried later.
-- Favorites saved while logged out stay in that browser's `localStorage`. Signing out asks whether to keep the account favorites in the browser or return to those local favorites. Export them or copy them into an account before changing browsers.
+- Favorites saved while logged out stay in that browser's `localStorage`. When the browser already has different local favorites, signing out asks whether to keep the account favorites in the browser or return to those local favorites. An empty browser isn't treated as different; copy account favorites into it from the **Account** dialog before signing out if you want them kept there.
 
 ## Explanation
 
