@@ -206,7 +206,7 @@ Use these controls to find systems, play calls, and manage favorites.
   - **Copy Audio Link** copies a link to the call's audio for a message or browser.
   - **Download Audio** saves the call's audio to a file you choose, such as in Downloads.
   - **Correct Transcript** lets you fix a transcript's mistakes or write one for a call without a transcript. Corrections go to Clearcut Mobile's server to make transcripts more accurate. They include a random ID for this app install and your IP address, which stop spam. No account or access key is needed. If you are offline, the app keeps the correction and sends it later.
-- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Drag the handles to reorder them, or delete them with the bin icon. Without an account, favorites stay on the phone.
+- **Favorites** saves a talkgroup or group of talkgroups from the Stream page with **Add to Favorites**. Open them from the heart icon at the top of any page. Long-press a favorite to give it a custom name; leave the name blank to show its talkgroup names again. Drag the handles to reorder them, or delete them with the bin icon. Without an account, favorites stay on the phone.
 - **Settings > Start Page** picks where the app opens. Choose the Systems list, your Favorites, one system's talkgroups, or straight into listening to a favorite or chosen talkgroups. Back from the start page goes to Systems. Opening the app from a notification still goes to that notification's call.
 
 #### Hidden systems

@@ -1,4 +1,5 @@
 import 'package:clearcut_mobile/main.dart';
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:clearcut_mobile/services/start_page.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -132,11 +133,11 @@ class StartPageSetting extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text((favorite['talkgroups'] as List)
-                      .map((tg) => tg['name'])
-                      .join(', ')),
+                  Text(favoriteDisplayName(favorite)),
                   Text(
-                    systemName(favorite['systemId']),
+                    favoriteCustomName(favorite) == null
+                        ? systemName(favorite['systemId'])
+                        : '${systemName(favorite['systemId'])} · ${favoriteTalkgroupNames(favorite)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

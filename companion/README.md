@@ -299,6 +299,7 @@ Use these reference sections for capabilities, settings, and limits.
 The companion provides these features.
 
 - Browse systems and talkgroups, each showing its ID and when it was last heard. Talkgroups with no calls are hidden unless you search, and the **Only transcribed** filter is remembered.
+- Give a favorite a custom name with **Rename**; leaving it blank shows the talkgroup names again.
 - Listen to live calls, search transcripts, play audio, request transcripts, copy or download audio, and correct transcripts.
 - Save favorites in the browser or in an account. Sign in to the same account from Clearcut Mobile to sync favorites across devices, or import and export them between browsers and accounts.
 - Search historical calls by system, talkgroup, time range, and keyword.

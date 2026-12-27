@@ -91,6 +91,9 @@
   function copyFavorites(list) {
     return list.map((favorite) => ({
       systemId: favorite.systemId,
+      ...(favoriteCustomName(favorite)
+        ? { name: favoriteCustomName(favorite) }
+        : {}),
       talkgroups: favorite.talkgroups.map((tg) => ({ id: tg.id, name: tg.name })),
     }));
   }
@@ -137,10 +140,21 @@
       if (talkgroups.length === 0) {
         throw new Error('One of the favorites in that file is damaged.');
       }
+      let favoriteName = '';
+      if (favorite.name !== undefined && favorite.name !== null) {
+        if (typeof favorite.name !== 'string') {
+          throw new Error('One of the favorites in that file is damaged.');
+        }
+        favoriteName = favorite.name.trim().slice(0, 200);
+      }
       const key = favoriteKey({ systemId: favorite.systemId, talkgroups });
       if (seen.has(key)) continue;
       seen.add(key);
-      favorites.push({ systemId: favorite.systemId, talkgroups });
+      favorites.push({
+        systemId: favorite.systemId,
+        ...(favoriteName ? { name: favoriteName } : {}),
+        talkgroups,
+      });
     }
     return favorites;
   }
@@ -233,10 +247,26 @@
     return `${favorite.systemId}:${ids.join(',')}`;
   }
 
+  function favoriteTalkgroupNames(favorite) {
+    return favorite.talkgroups.map((tg) => tg.name).join(', ');
+  }
+
+  function favoriteCustomName(favorite) {
+    return typeof favorite?.name === 'string' ? favorite.name.trim() : '';
+  }
+
+  function favoriteDisplayName(favorite) {
+    return favoriteCustomName(favorite) || favoriteTalkgroupNames(favorite);
+  }
+
   function sameFavorites(a, b) {
     return (
       a.length === b.length &&
-      a.every((favorite, index) => favoriteKey(favorite) === favoriteKey(b[index]))
+      a.every(
+        (favorite, index) =>
+          favoriteKey(favorite) === favoriteKey(b[index]) &&
+          favoriteCustomName(favorite) === favoriteCustomName(b[index]),
+      )
     );
   }
 
@@ -1082,12 +1112,23 @@
     if (replace) list.length = 0;
     let added = 0;
     for (const favorite of incoming) {
-      if (!list.some((item) => favoriteKey(item) === favoriteKey(favorite))) {
+      const existing = list.find(
+        (item) => favoriteKey(item) === favoriteKey(favorite),
+      );
+      if (!existing) {
         list.push({
           systemId: favorite.systemId,
+          ...(favoriteCustomName(favorite)
+            ? { name: favoriteCustomName(favorite) }
+            : {}),
           talkgroups: favorite.talkgroups.map((tg) => ({ ...tg })),
         });
         added++;
+      } else if (
+        !favoriteCustomName(existing) &&
+        favoriteCustomName(favorite)
+      ) {
+        existing.name = favoriteCustomName(favorite);
       }
     }
     persistFavorites();
@@ -3022,13 +3063,19 @@
       }
       list.innerHTML = `<div class="list">${listNow
         .map((favorite, index) => {
-          const names = favorite.talkgroups.map((tg) => tg.name).join(', ');
+          const custom = favoriteCustomName(favorite);
+          const names = favoriteDisplayName(favorite);
+          const system = systemName(favorite.systemId);
+          const subtitle = custom
+            ? `${system} · ${favoriteTalkgroupNames(favorite)}`
+            : system;
           return `<div class="fav-row" data-fav-index="${index}">
             <button type="button" class="fav-open" data-open-fav="${index}">
               <span class="fav-title">${esc(names)}</span>
-              <span class="fav-sub">${esc(systemName(favorite.systemId))}</span>
+              <span class="fav-sub">${esc(subtitle)}</span>
             </button>
             <div class="fav-controls">
+              <button type="button" class="small-button" data-rename="${index}" aria-label="Rename favorite">Rename</button>
               <button type="button" class="small-button" data-up="${index}" aria-label="Move up" ${index === 0 ? 'disabled' : ''}>Up</button>
               <button type="button" class="small-button" data-down="${index}" aria-label="Move down" ${index === listNow.length - 1 ? 'disabled' : ''}>Down</button>
               <button type="button" class="small-button danger" data-del="${index}" aria-label="Remove favorite">Remove</button>
@@ -3036,6 +3083,39 @@
           </div>`;
         })
         .join('')}</div>`;
+    }
+
+    function editFavoriteName(index) {
+      const favorite = favorites()[index];
+      if (!favorite) return;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `<label class="field">Favorite name
+          <input id="favorite-name-input" maxlength="200" autocomplete="off"
+            value="${esc(favoriteCustomName(favorite))}"
+            placeholder="${esc(favoriteTalkgroupNames(favorite))}">
+        </label>
+        <p class="small muted">Leave blank to show the talkgroup names.</p>`;
+      const input = $('#favorite-name-input', wrap);
+      showModal({
+        title: 'Rename Favorite',
+        body: wrap,
+        actions: [
+          { label: 'Cancel', onClick: (close) => close() },
+          {
+            label: 'Save',
+            kind: 'primary',
+            onClick: (close) => {
+              const name = input.value.trim().slice(0, 200);
+              if (name) favorite.name = name;
+              else delete favorite.name;
+              persistFavorites();
+              close();
+              draw();
+              toast('Favorite renamed.');
+            },
+          },
+        ],
+      });
     }
 
     function draw() {
@@ -3076,12 +3156,17 @@
         }
         return;
       }
+      const rename = event.target.closest('[data-rename]');
+      if (rename) {
+        editFavoriteName(Number(rename.dataset.rename));
+        return;
+      }
       const remove = event.target.closest('[data-del]');
       if (remove) {
         const index = Number(remove.dataset.del);
         const favorite = favorites()[index];
         if (!favorite) return;
-        const names = favorite.talkgroups.map((tg) => tg.name).join(', ');
+        const names = favoriteDisplayName(favorite);
         if (await confirmDialog('Remove favorite?', `Remove “${names}” from your favorites?`, { confirmLabel: 'Remove', danger: true })) {
           removeFavoriteAt(index);
           draw();
@@ -3124,7 +3209,7 @@
     favorites().forEach((favorite, index) => {
       options.push({
         value: `talkgroups:${index}`,
-        label: `Talkgroups: ${favorite.talkgroups.map((tg) => tg.name).join(', ')}`,
+        label: `Talkgroups: ${favoriteDisplayName(favorite)}`,
         description: systemName(favorite.systemId),
       });
     });
@@ -4055,7 +4140,7 @@
           (favorite, index) =>
             `<option value="${index}">${esc(
               systemName(favorite.systemId),
-            )}: ${esc(favorite.talkgroups.map((tg) => tg.name).join(', '))}</option>`,
+            )}: ${esc(favoriteDisplayName(favorite))}</option>`,
         )
         .join('');
     if (accountFavorites.length === 0) {
@@ -4497,7 +4582,7 @@
                 .map(
                   (favorite, index) =>
                     `<option value="${index}">${esc(
-                      favorite.talkgroups.map((tg) => tg.name).join(', '),
+                      favoriteDisplayName(favorite),
                     )} — ${esc(systemName(favorite.systemId))}</option>`,
                 )
                 .join('')}</select>

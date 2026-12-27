@@ -1,6 +1,7 @@
 import 'package:clearcut_mobile/main.dart';
 import 'package:clearcut_mobile/pages/account_section.dart';
 import 'package:clearcut_mobile/pages/listener_page.dart';
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -30,6 +31,40 @@ class FavoritesPage extends StatelessWidget {
   final bool replacePageOnOpen;
 
   FavoritesPage({this.replacePageOnOpen = false});
+
+  Future<void> _editName(BuildContext context, Map<String, dynamic> favorite,
+      MyAppState appState) async {
+    var draft = favoriteCustomName(favorite) ?? '';
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Rename Favorite'),
+        content: TextFormField(
+          key: Key('favorite-name-input'),
+          initialValue: draft,
+          autofocus: true,
+          maxLength: 200,
+          onChanged: (value) => draft = value,
+          decoration: InputDecoration(
+            labelText: 'Favorite name',
+            helperText: 'Leave blank to show the talkgroup names.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text('Cancel'),
+          ),
+          TextButton(
+            key: Key('favorite-name-save'),
+            onPressed: () => Navigator.of(dialogContext).pop(draft),
+            child: Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != null) appState.renameFavorite(favorite, saved);
+  }
 
   void _open(BuildContext context, Map<String, dynamic> favorite) {
     final route = MaterialPageRoute(
@@ -73,11 +108,13 @@ class FavoritesPage extends StatelessWidget {
                       appState.moveFavorite, // Works on older Flutter too
                   itemBuilder: (context, index) {
                     final favorite = appState.favorites[index];
-                    final talkgroupNames = favorite['talkgroups']
-                        .map((tg) => tg['name'])
-                        .join(', ');
+                    final customName = favoriteCustomName(favorite);
+                    final talkgroupNames = favoriteTalkgroupNames(favorite);
                     final talkgroupIds =
                         favorite['talkgroups'].map((tg) => tg['id']);
+                    final systemName =
+                        systemNames[favorite['systemId']] ??
+                            favorite['systemId'];
 
                     return ListTile(
                       key: ValueKey(
@@ -86,10 +123,11 @@ class FavoritesPage extends StatelessWidget {
                         index: index,
                         child: Icon(Icons.drag_handle),
                       ),
-                      title: Text(talkgroupNames),
-                      subtitle: Text(
-                          systemNames[favorite['systemId']] ??
-                              favorite['systemId']),
+                      title: Text(favoriteDisplayName(favorite)),
+                      subtitle: Text(customName == null
+                          ? systemName
+                          : '$systemName · $talkgroupNames'),
+                      onLongPress: () => _editName(context, favorite, appState),
                       onTap: () => _open(context, favorite),
                       trailing: IconButton(
                           tooltip: 'Remove favorite',

@@ -2,6 +2,7 @@ import 'package:clearcut_mobile/pages/listener_page.dart';
 import 'package:clearcut_mobile/pages/systems_page.dart';
 import 'package:clearcut_mobile/services/account.dart';
 import 'package:clearcut_mobile/services/api.dart';
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:clearcut_mobile/services/alert_notifications.dart';
 import 'package:clearcut_mobile/services/apns_push.dart';
 import 'package:clearcut_mobile/services/firebase_push.dart';
@@ -487,6 +488,8 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       for (final favorite in source)
         {
           'systemId': favorite['systemId'],
+          if (favoriteCustomName(favorite) != null)
+            'name': favoriteCustomName(favorite),
           'talkgroups': [
             for (final tg in favorite['talkgroups'] as List)
               {
@@ -510,6 +513,9 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       final right = favoriteKey(
           b[index]['systemId'] as String, b[index]['talkgroups'] as List);
       if (left != right) return false;
+      if (favoriteCustomName(a[index]) != favoriteCustomName(b[index])) {
+        return false;
+      }
     }
     return true;
   }
@@ -518,11 +524,20 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
       List<Map<String, dynamic>> local,
       List<Map<String, dynamic>> account) {
     final merged = <Map<String, dynamic>>[];
-    final seen = <String>{};
+    final indexByKey = <String, int>{};
     for (final favorite in [...local, ...account]) {
       final key = favoriteKey(
           favorite['systemId'] as String, favorite['talkgroups'] as List);
-      if (seen.add(key)) merged.add(favorite);
+      final existing = indexByKey[key];
+      if (existing == null) {
+        indexByKey[key] = merged.length;
+        merged.add(favorite);
+      } else if (favoriteCustomName(merged[existing]) == null &&
+          favoriteCustomName(favorite) != null) {
+        final updated = Map<String, dynamic>.from(merged[existing]);
+        updated['name'] = favoriteCustomName(favorite);
+        merged[existing] = updated;
+      }
     }
     return merged;
   }
@@ -729,6 +744,20 @@ class MyAppState extends ChangeNotifier with WidgetsBindingObserver {
   bool isFavorite(String systemId, List<dynamic> talkgroups) {
     return favorites
         .any((favorite) => _isSameFavorite(favorite, systemId, talkgroups));
+  }
+
+  /// Gives a favorite a custom name, or clears it so the talkgroup names show.
+  void renameFavorite(Map<String, dynamic> favorite, String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      favorite.remove('name');
+    } else {
+      favorite['name'] =
+          trimmed.length > 200 ? trimmed.substring(0, 200) : trimmed;
+    }
+    saveFavorites();
+    _saveFavoritesToAccount();
+    notifyListeners();
   }
 
   void addFavorite(String systemId, List<dynamic> talkgroups) {

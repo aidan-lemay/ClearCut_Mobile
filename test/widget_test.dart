@@ -346,10 +346,25 @@ void main() {
 
   group('backup files', () {
     test('favorites keep their order through a round trip', () {
-      final favorites = [favoriteOf(3), favoriteOf(1), favoriteOf(2)];
+      final favorites = [
+        favoriteOf(3)..['name'] = 'Monroe Fire',
+        favoriteOf(1),
+        favoriteOf(2),
+      ];
       final parsed = parseFavoritesBackup(exportFavorites(favorites));
       expect(favoriteIds(parsed), [3, 1, 2]);
+      expect(parsed.first['name'], 'Monroe Fire');
+      expect(parsed[1].containsKey('name'), isFalse);
       expect(parsed.first['talkgroups'][0]['name'], 'TG3');
+    });
+
+    test('a blank custom favorite name is dropped when importing', () {
+      final blank = jsonDecode(exportFavorites([
+        favoriteOf(1)..['name'] = '   '
+      ]));
+      final parsed =
+          parseFavoritesBackup(jsonEncode(blank));
+      expect(parsed.single.containsKey('name'), isFalse);
     });
 
     test('settings keep hidden systems through a round trip', () {
@@ -1556,6 +1571,35 @@ void main() {
       }, () => api.client);
     });
 
+    testWidgets('long press renames a favorite and clearing restores names',
+        (tester) async {
+      final api = FakeApi();
+      SharedPreferences.setMockInitialValues({
+        'favorites': jsonEncode([favoriteOf(1)]),
+      });
+      await http.runWithClient(() async {
+        await pumpApp(tester, Scaffold(body: FavoritesPage()));
+        expect(find.text('TG1'), findsOneWidget);
+
+        await tester.longPress(find.text('TG1'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+            find.byKey(Key('favorite-name-input')), 'Monroe Fire');
+        await tester.tap(find.byKey(Key('favorite-name-save')));
+        await tester.pumpAndSettle();
+        expect(find.text('Monroe Fire'), findsOneWidget);
+        expect(find.text('Test System · TG1'), findsOneWidget);
+
+        await tester.longPress(find.text('Monroe Fire'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(Key('favorite-name-input')), '');
+        await tester.tap(find.byKey(Key('favorite-name-save')));
+        await tester.pumpAndSettle();
+        expect(find.text('TG1'), findsOneWidget);
+        expect(find.text('Monroe Fire'), findsNothing);
+      }, () => api.client);
+    });
+
     group('account', () {
       MyAppState stateOf(WidgetTester tester) =>
           tester.element(find.byType(Scaffold).first).read<MyAppState>();
@@ -1729,6 +1773,10 @@ void main() {
           state.importFavorites([favoriteOf(4)], replace: false);
           await tester.pumpAndSettle();
           expect(favoriteIds(api.accountFavorites['aidan']!), [2, 3, 4]);
+
+          state.renameFavorite(state.favorites.first, 'Main Dispatch');
+          await tester.pumpAndSettle();
+          expect(api.accountFavorites['aidan']!.first['name'], 'Main Dispatch');
 
           await tester.tap(find.byKey(Key('account-sign-out')));
           await tester.pumpAndSettle();

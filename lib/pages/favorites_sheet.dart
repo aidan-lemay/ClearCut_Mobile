@@ -1,3 +1,4 @@
+import 'package:clearcut_mobile/services/favorites.dart';
 import 'package:flutter/material.dart';
 
 /// Picks a saved favorite, showing its talkgroups and system.
@@ -31,10 +32,12 @@ Future<Map<String, dynamic>?> showFavoritesSheet(
           for (final favorite in favorites)
             ListTile(
               leading: Icon(Icons.favorite),
-              title: Text(
-                  favorite['talkgroups'].map((tg) => tg['name']).join(', ')),
+              title: Text(favoriteDisplayName(favorite)),
               subtitle: Text(
-                  '${systemNames[favorite['systemId']] ?? favorite['systemId']}'),
+                favoriteCustomName(favorite) == null
+                    ? '${systemNames[favorite['systemId']] ?? favorite['systemId']}'
+                    : '${systemNames[favorite['systemId']] ?? favorite['systemId']} · ${favoriteTalkgroupNames(favorite)}',
+              ),
               onTap: () => Navigator.of(context).pop(favorite),
             ),
         ],
