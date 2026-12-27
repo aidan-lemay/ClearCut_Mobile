@@ -2471,33 +2471,56 @@
     if (token.cancelled) return;
 
     const selectedNames = talkgroups.map((tg) => tg.name).join(', ');
+    const controlsCollapsed =
+      storage.get('listenerControlsCollapsed', false) === true;
     root.innerHTML = `<section class="page">
       <div class="page-head">
         <a class="back" href="#/system/${encodeURIComponent(systemId)}">← ${esc(systemName(systemId))}</a>
-        <h1>Stream</h1>
-        <p class="selected-tgs">Selected talkgroups: ${esc(selectedNames)}</p>
-      </div>
-      <div class="toolbar">
-        <div class="search-field">
-          <input type="search" id="call-search" placeholder="Search calls by transcript" aria-label="Search calls">
+        <div class="listener-head-row">
+          <button type="button" class="header-toggle" id="listener-toggle"
+            aria-expanded="${controlsCollapsed ? 'false' : 'true'}"
+            title="${controlsCollapsed ? 'Show stream controls' : 'Hide stream controls'}">
+            <h1>Stream <span class="chev" aria-hidden="true">${controlsCollapsed ? '▸' : '▾'}</span></h1>
+          </button>
+          <button type="button" id="add-favorite">Add to Favorites</button>
         </div>
-        <label class="toggle">
-          <input type="checkbox" id="auto-play" ${state.autoPlay ? 'checked' : ''}>
-          Auto-play new calls
-        </label>
-        <button type="button" id="add-favorite">Add to Favorites</button>
+      </div>
+      <div id="listener-controls" class="${controlsCollapsed ? 'hidden' : ''}">
+        <p class="selected-tgs">Selected talkgroups: ${esc(selectedNames)}</p>
+        <div class="toolbar">
+          <div class="search-field">
+            <input type="search" id="call-search" placeholder="Search calls by transcript" aria-label="Search calls">
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="auto-play" ${state.autoPlay ? 'checked' : ''}>
+            Auto-play new calls
+          </label>
+        </div>
       </div>
       <div class="status-line" id="listener-status"></div>
       <div class="list" id="call-list"></div>
       <div id="call-footer"></div>
     </section>`;
 
+    const toggleButton = $('#listener-toggle', root);
+    const controls = $('#listener-controls', root);
     const searchInput = $('#call-search', root);
     const list = $('#call-list', root);
     const footer = $('#call-footer', root);
     const status = $('#listener-status', root);
     const favoriteButton = $('#add-favorite', root);
     const autoPlayInput = $('#auto-play', root);
+
+    toggleButton.addEventListener('click', () => {
+      const collapsed = !controls.classList.contains('hidden');
+      controls.classList.toggle('hidden', collapsed);
+      toggleButton.setAttribute('aria-expanded', String(!collapsed));
+      toggleButton.title = collapsed
+        ? 'Show stream controls'
+        : 'Hide stream controls';
+      $('.chev', toggleButton).textContent = collapsed ? '▸' : '▾';
+      storage.set('listenerControlsCollapsed', collapsed);
+    });
 
     let calls = [];
     let systemAliases = aliasCache.get(systemId) || {};

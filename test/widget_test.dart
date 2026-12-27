@@ -2517,6 +2517,35 @@ void main() {
     group('listener', () {
       final selected = [talkgroup(1, 'Dispatch')];
 
+      testWidgets('the stream header collapses controls and remembers it',
+          (tester) async {
+        final api = FakeApi()..latestCalls = [call('a', 10)];
+        await http.runWithClient(() async {
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.text('Search Calls'), findsOneWidget);
+          expect(find.text('Auto-play new calls as they arrive'), findsOneWidget);
+          expect(find.textContaining('Selected Talkgroups:'), findsOneWidget);
+
+          await tester.tap(find.byKey(Key('listener-header-toggle')));
+          await tester.pumpAndSettle();
+          expect(find.text('Search Calls'), findsNothing);
+          expect(find.text('Auto-play new calls as they arrive'), findsNothing);
+          expect(find.textContaining('Selected Talkgroups:'), findsNothing);
+          expect(find.text('Transcribe Call'), findsOneWidget);
+          await leave(tester);
+
+          await pumpApp(tester,
+              ListenerPage(selectedTalkgroups: selected, currentSystem: 'sys'));
+          expect(find.text('Search Calls'), findsNothing);
+
+          await tester.tap(find.byKey(Key('listener-header-toggle')));
+          await tester.pumpAndSettle();
+          expect(find.text('Search Calls'), findsOneWidget);
+          await leave(tester);
+        }, () => api.client);
+      });
+
       testWidgets('live events add calls and fill in transcripts',
           (tester) async {
         final api = FakeApi()

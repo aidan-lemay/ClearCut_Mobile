@@ -56,11 +56,15 @@ class _ListenerPageState extends State<ListenerPage>
   /// Whether calls arriving on the live stream play as they come in.
   bool autoPlay = false;
 
+  /// Whether the selected talkgroups, search, and auto-play controls are hidden.
+  bool _controlsCollapsed = false;
+
   // Set once the user changes the switch, so a slow preference read can't
   // overwrite their choice.
   bool _autoPlayTouched = false;
 
   static const _autoPlayKey = 'autoPlayNewCalls';
+  static const _controlsCollapsedKey = 'listenerControlsCollapsed';
 
   // The API has no search, so searching means paging back through history and
   // filtering here. This caps how many pages a search fetches by itself.
@@ -110,6 +114,7 @@ class _ListenerPageState extends State<ListenerPage>
     _revealing = widget.highlightCallId != null;
     fetchLatestCalls().then((_) => _revealHighlightedCall());
     _loadAutoPlay();
+    _loadControlsCollapsed();
     _loadAliases();
     _sseService.start();
   }
@@ -145,6 +150,28 @@ class _ListenerPageState extends State<ListenerPage>
       await prefs.setBool(_autoPlayKey, value);
     } catch (error) {
       print('Error saving auto-play setting: $error');
+    }
+  }
+
+  Future<void> _loadControlsCollapsed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getBool(_controlsCollapsedKey) ?? false;
+      if (mounted && stored != _controlsCollapsed) {
+        setState(() => _controlsCollapsed = stored);
+      }
+    } catch (error) {
+      print('Error loading listener controls setting: $error');
+    }
+  }
+
+  Future<void> _setControlsCollapsed(bool value) async {
+    setState(() => _controlsCollapsed = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_controlsCollapsedKey, value);
+    } catch (error) {
+      print('Error saving listener controls setting: $error');
     }
   }
 
@@ -530,7 +557,25 @@ class _ListenerPageState extends State<ListenerPage>
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(showFavorites ? "Favorites" : "Stream"),
+        title: showFavorites
+            ? Text("Favorites")
+            : InkWell(
+                key: Key('listener-header-toggle'),
+                onTap: () => _setControlsCollapsed(!_controlsCollapsed),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text("Stream"),
+                    SizedBox(width: 4),
+                    Icon(
+                      _controlsCollapsed
+                          ? Icons.expand_more
+                          : Icons.expand_less,
+                      size: 20,
+                    ),
+                  ],
+                ),
+              ),
         actions: [
           FavoritesToggleButton(
             isShowingFavorites: showFavorites,
@@ -550,32 +595,35 @@ class _ListenerPageState extends State<ListenerPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 8),
-                  TextField(
-                    decoration: InputDecoration(
-                      labelText: 'Search Calls',
-                      hintText: 'Enter keyword',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.search),
+                  if (!_controlsCollapsed) ...[
+                    Text(
+                      "Selected Talkgroups: ${widget.selectedTalkgroups.map((tg) => tg['name']).join(', ')}",
+                      style:
+                          TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                     ),
-                    controller: _searchController,
-                    onChanged: (value) {
-                      setState(() {
-                        transcriptQuery = value;
-                        _searchPagesLeft = _searchPageLimit;
-                      });
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Auto-play new calls as they arrive'),
-                    value: autoPlay,
-                    onChanged: _setAutoPlay,
-                  ),
+                    SizedBox(height: 8),
+                    TextField(
+                      decoration: InputDecoration(
+                        labelText: 'Search Calls',
+                        hintText: 'Enter keyword',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      controller: _searchController,
+                      onChanged: (value) {
+                        setState(() {
+                          transcriptQuery = value;
+                          _searchPagesLeft = _searchPageLimit;
+                        });
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('Auto-play new calls as they arrive'),
+                      value: autoPlay,
+                      onChanged: _setAutoPlay,
+                    ),
+                  ],
                   Expanded(child: _buildCallList()),
                   if (!isFavorite)
                     Center(
