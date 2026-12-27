@@ -2912,7 +2912,9 @@
     searchInput.addEventListener('input', () => {
       search = searchInput.value.trim();
       pagesLeft = 12;
-      drawCalls();
+      // Like mobile, searching keeps paging back through older calls while
+      // the list is too short, until it finds matches or hits the page limit.
+      drawAll();
     });
 
     list.addEventListener('click', async (event) => {
